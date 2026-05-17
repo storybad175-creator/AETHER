@@ -1,3 +1,4 @@
+from __future__ import annotations
 import struct
 import logging
 from typing import Any, Dict, List, Optional, Union
@@ -53,7 +54,7 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports recursive decoding of nested messages.
     """
     result = {}
     pos = 0
@@ -77,8 +78,20 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # RECURSIVE DECODING:
+            # We automatically attempt to decode nested messages for known field IDs.
+            # IDs 1-9 are top-level categories, IDs 301-304 are stat categories.
+            if field_id in list(range(1, 10)) + list(range(301, 305)):
+                try:
+                    # Attempt to decode as nested message
+                    nested_val = decode_response_raw(val)
+                    # If it decoded at least one field, treat it as a message
+                    if nested_val:
+                        val = nested_val
+                except Exception:
+                    # False positive, keep as raw bytes
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -110,6 +123,11 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
     return encode_request_raw(uid, region, version)
 
-def decode_response(data: bytes) -> Dict[int, Any]:
-    """Entry point for decoding player responses."""
+def decode_response(data: bytes | dict) -> Dict[int, Any]:
+    """
+    Entry point for decoding player responses.
+    Accepts bytes for raw decoding or dict for pass-through of already decoded messages.
+    """
+    if isinstance(data, dict):
+        return data
     return decode_response_raw(data)
