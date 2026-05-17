@@ -1,3 +1,4 @@
+from __future__ import annotations
 import argparse
 import asyncio
 import json
@@ -11,17 +12,23 @@ from core.transport import transport
 logging.basicConfig(level=logging.ERROR)
 
 async def run_batch(file_path: str, region: str):
-    """Processes a file containing UIDs and prints results as JSONL."""
+    """Processes a file containing UIDs and prints results as JSONL with concurrency control."""
     try:
         with open(file_path, 'r') as f:
             uids = [line.strip() for line in f if line.strip()]
 
-        for uid in uids:
-            try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
-            except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+        semaphore = asyncio.Semaphore(10)
+
+        async def limited_fetch(uid):
+            async with semaphore:
+                try:
+                    result = await fetch_player(uid, region)
+                    print(result.model_dump_json())
+                except Exception as e:
+                    print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+
+        tasks = [limited_fetch(uid) for uid in uids]
+        await asyncio.gather(*tasks)
     finally:
         await transport.close()
 
@@ -41,7 +48,6 @@ async def main():
         return
 
     if args.health:
-        # Mock health check for CLI
         print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
         return
 

@@ -1,3 +1,4 @@
+from __future__ import annotations
 import time
 import uuid
 import logging
@@ -24,8 +25,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self.visits: Dict[str, List[float]] = {}
-        # Start background cleanup task
-        self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+        self._cleanup_task = None
+        self._lock = asyncio.Lock()
 
     async def _cleanup_loop(self):
         """Periodically removes inactive client IP records."""
@@ -33,16 +34,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             await asyncio.sleep(300) # Every 5 minutes
             now = time.time()
             to_delete = []
-            for ip, ts_list in self.visits.items():
+            for ip, ts_list in list(self.visits.items()):
                 # If no requests in the last 5 minutes, consider inactive
                 if not ts_list or now - ts_list[-1] > 300:
                     to_delete.append(ip)
 
             for ip in to_delete:
-                del self.visits[ip]
+                self.visits.pop(ip, None)
 
     async def dispatch(self, request: Request, call_next):
-        client_ip = request.client.host
+        if self._cleanup_task is None:
+            async with self._lock:
+                if self._cleanup_task is None:
+                    self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+
+        client_ip = request.client.host if request.client else "unknown"
         now = time.time()
 
         # Filter timestamps within the last 60 seconds
@@ -90,12 +96,20 @@ async def error_handler_middleware(request: Request, call_next):
             }
         )
     except ValidationError as exc:
+        # Granular mapping for common validation errors
+        error_msg = exc.errors()[0]["msg"]
+        code = "INVALID_INPUT"
+        if "uid" in error_msg.lower():
+            code = ErrorCode.INVALID_UID
+        elif "region" in error_msg.lower():
+            code = ErrorCode.INVALID_REGION
+
         return JSONResponse(
             status_code=400,
             content={
                 "error": {
-                    "code": "INVALID_INPUT",
-                    "message": exc.errors()[0]["msg"],
+                    "code": code,
+                    "message": error_msg,
                     "retryable": False
                 }
             }
