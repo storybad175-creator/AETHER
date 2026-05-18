@@ -10,18 +10,39 @@ from core.transport import transport
 # Disable logging for CLI unless requested
 logging.basicConfig(level=logging.ERROR)
 
-async def run_batch(file_path: str, region: str):
+# ANSI Color codes
+class Colors:
+    BLUE = "\033[94m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    RED = "\033[91m"
+    BOLD = "\033[1m"
+    END = "\033[0m"
+
+def colorize(text: str, color: str, no_color: bool = False) -> str:
+    if no_color: return text
+    return f"{color}{text}{Colors.END}"
+
+async def run_batch(file_path: str, region: str, no_color: bool = False):
     """Processes a file containing UIDs and prints results as JSONL."""
     try:
         with open(file_path, 'r') as f:
             uids = [line.strip() for line in f if line.strip()]
 
-        for uid in uids:
-            try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
-            except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+        # Use a semaphore for concurrency
+        semaphore = asyncio.Semaphore(10)
+
+        async def fetch_and_print(uid: str):
+            async with semaphore:
+                try:
+                    result = await fetch_player(uid, region)
+                    print(result.model_dump_json())
+                except Exception as e:
+                    err_msg = colorize(f"Error [{uid}]: {e}", Colors.RED, no_color)
+                    print(err_msg, file=sys.stderr)
+
+        tasks = [fetch_and_print(uid) for uid in uids]
+        await asyncio.gather(*tasks)
     finally:
         await transport.close()
 
@@ -33,6 +54,7 @@ async def main():
     parser.add_argument("--regions", action="store_true", help="List supported regions")
     parser.add_argument("--health", action="store_true", help="Check API health")
     parser.add_argument("--format", choices=["pretty", "compact"], default="pretty", help="Output format")
+    parser.add_argument("--no-color", action="store_true", help="Disable colorized output")
 
     args = parser.parse_args()
 
@@ -47,18 +69,20 @@ async def main():
 
     if args.batch:
         if not args.region:
-            print("Error: --region is required for batch mode", file=sys.stderr)
+            print(colorize("Error: --region is required for batch mode", Colors.RED, args.no_color), file=sys.stderr)
             sys.exit(1)
-        await run_batch(args.batch, args.region)
+        await run_batch(args.batch, args.region, args.no_color)
         return
 
     if args.uid and args.region:
         try:
+            banner = colorize(f"--- Fetching Player {args.uid} ({args.region}) ---", Colors.BOLD + Colors.BLUE, args.no_color)
+            print(banner)
             result = await fetch_player(args.uid, args.region)
             indent = 2 if args.format == "pretty" else None
             print(result.model_dump_json(indent=indent))
         except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
+            print(colorize(f"Error: {e}", Colors.RED, args.no_color), file=sys.stderr)
             sys.exit(1)
         finally:
             await transport.close()

@@ -14,7 +14,16 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     try:
         # Step 1: AES Decrypt
-        decrypted_bytes = aes_decrypt(raw_encrypted)
+        try:
+            decrypted_bytes = aes_decrypt(raw_encrypted)
+        except (ValueError, KeyError) as e:
+            # Padding errors or decryption failures often mean keys have changed
+            logger.error(f"Decryption failed: {e}. Possible AES key rotation!")
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Failed to decrypt Garena response. AES keys may have rotated.",
+                extra={"possible_key_rotation": True, "action": "Update AES_KEY and AES_IV in .env"}
+            )
 
         # Step 2: Protobuf Decode (Top level)
         # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
@@ -40,6 +49,14 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         # 1: Account
         acc_raw = decode_nested(safe_get(raw_msg, 1))
+
+        def epoch_to_iso(epoch: Optional[int]) -> Optional[str]:
+            if not epoch: return None
+            return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
+
+        created_epoch = safe_get(acc_raw, 113)
+        login_epoch = safe_get(acc_raw, 114)
+
         account = {
             "uid": to_str(safe_get(acc_raw, 101)),
             "nickname": to_str(safe_get(acc_raw, 102)),
@@ -53,8 +70,10 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "honor_score": safe_get(acc_raw, 110),
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
+            "created_at_epoch": created_epoch,
+            "created_at": epoch_to_iso(created_epoch),
+            "last_login_epoch": login_epoch,
+            "last_login": epoch_to_iso(login_epoch),
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -209,6 +228,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         )
 
     except Exception as e:
+        if isinstance(e, FFError):
+            raise
         logger.exception("Decoding error")
         raise FFError(
             ErrorCode.DECODE_ERROR,
