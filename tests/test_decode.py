@@ -1,8 +1,10 @@
+from __future__ import annotations
 import pytest
 from core.crypto import aes_encrypt, aes_decrypt
 from core.proto import encode_request, decode_response, encode_varint
-from core.decoder import decode_player_data
+from core.decoder import decode_player_data, format_iso_timestamp
 from api.schemas import PlayerData
+from api.errors import FFError, ErrorCode
 
 def test_aes_round_trip():
     original = b"hello world 123"
@@ -35,3 +37,16 @@ def test_rank_translation():
     assert get_rank_name(601) == "Heroic"
     assert get_rank_name(101) == "Bronze I"
     assert get_rank_name(None) == "Unknown"
+
+def test_timestamp_formatting():
+    assert format_iso_timestamp(1641513600) == "2022-01-07T00:00:00Z"
+    assert format_iso_timestamp(0) is None
+    assert format_iso_timestamp(None) is None
+
+def test_aes_key_rotation_detection():
+    # Provide garbage data that will fail PKCS7 unpadding
+    garbage = b"this is not encrypted properly"
+    with pytest.raises(FFError) as exc:
+        decode_player_data(garbage)
+    assert exc.value.code == ErrorCode.DECODE_ERROR
+    assert exc.value.extra.get("possible_key_rotation") is True
