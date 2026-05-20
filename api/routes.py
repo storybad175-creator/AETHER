@@ -1,13 +1,56 @@
+from __future__ import annotations
 import asyncio
 import time
+import logging
 from fastapi import APIRouter, Query
 from typing import List, Optional
 from core.fetcher import fetch_player
-from api.schemas import PlayerResponse
+from api.schemas import PlayerResponse, ResponseMetadata, ErrorDetail
 from config.regions import REGION_MAP
 from config.settings import settings
+from api.errors import FFError, ErrorCode
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+async def safe_fetch(uid: str, region: str) -> PlayerResponse:
+    """Safely fetches player data, wrapping any exceptions in a PlayerResponse."""
+    try:
+        return await fetch_player(uid, region)
+    except FFError as e:
+        return PlayerResponse(
+            metadata=ResponseMetadata(
+                request_uid=uid,
+                request_region=region,
+                fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                response_time_ms=0,
+                api_version=settings.OB_VERSION,
+                cache_hit=False
+            ),
+            error=ErrorDetail(
+                code=e.code,
+                message=e.message,
+                retryable=e.retryable,
+                extra=e.extra
+            )
+        )
+    except Exception as e:
+        logger.exception(f"Unexpected error in safe_fetch for {uid}")
+        return PlayerResponse(
+            metadata=ResponseMetadata(
+                request_uid=uid,
+                request_region=region,
+                fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                response_time_ms=0,
+                api_version=settings.OB_VERSION,
+                cache_hit=False
+            ),
+            error=ErrorDetail(
+                code=ErrorCode.SERVICE_UNAVAILABLE,
+                message="An unexpected error occurred during batch fetch.",
+                retryable=False
+            )
+        )
 
 @router.get("/player", response_model=PlayerResponse)
 async def get_player(
@@ -22,9 +65,9 @@ async def get_players_batch(
     uids: str = Query(..., description="Comma-separated list of UIDs"),
     region: str = Query(..., description="Region code")
 ):
-    """Fetches multiple players concurrently (max 10)."""
+    """Fetches multiple players concurrently (max 10) without failing the whole request."""
     uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
-    tasks = [fetch_player(uid, region) for uid in uid_list]
+    tasks = [safe_fetch(uid, region) for uid in uid_list]
     return await asyncio.gather(*tasks)
 
 @router.get("/health")

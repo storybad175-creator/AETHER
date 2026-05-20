@@ -1,3 +1,4 @@
+from __future__ import annotations
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
@@ -5,6 +6,17 @@ class Settings(BaseSettings):
     """
     Application settings for Free Fire API.
     Loaded from environment variables or .env file.
+
+    To obtain Garena credentials:
+    1. Set up a proxy (Burp Suite, Proxyman) or use Frida on a mobile device.
+    2. Open Free Fire and login as a Guest.
+    3. Capture the HTTPS POST request to 'https://loginbp.ggblueshark.com/MajorLogin'.
+    4. Extract the 'uid' and 'token' from the request body.
+
+    To obtain AES constants:
+    1. Decompile the Free Fire APK.
+    2. Analyze 'libil2cpp.so' or 'libunity.so' using a tool like Ghidra or IDA Pro.
+    3. Search for community-documented AES key/IV extraction patterns.
     """
     # Garena guest credentials
     GARENA_GUEST_UID: str = Field(default="your_guest_uid_here")

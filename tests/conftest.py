@@ -4,15 +4,20 @@ import time
 from unittest.mock import MagicMock, AsyncMock, patch
 from config.settings import settings
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def mock_settings():
-    with patch("config.settings.settings") as mocked:
-        mocked.AES_KEY = "0" * 64
-        mocked.AES_IV = "0" * 32
-        mocked.GARENA_GUEST_UID = "test_uid"
-        mocked.GARENA_GUEST_TOKEN = "test_token"
-        mocked.OB_VERSION = "OB53"
-        yield mocked
+    from config.settings import settings as real_settings
+    real_settings.AES_KEY = "0" * 64
+    real_settings.AES_IV = "0" * 32
+    real_settings.GARENA_GUEST_UID = "test_uid"
+    real_settings.GARENA_GUEST_TOKEN = "test_token"
+    real_settings.OB_VERSION = "OB53"
+
+    # Re-initialize cipher because it's a singleton created at import time
+    from core.crypto import cipher
+    cipher.__init__()
+
+    yield real_settings
 
 @pytest.fixture
 def sample_uid():
