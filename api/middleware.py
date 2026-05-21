@@ -90,11 +90,23 @@ async def error_handler_middleware(request: Request, call_next):
             }
         )
     except ValidationError as exc:
+        # Determine if it's a UID or Region error for more granular error codes
+        msg = str(exc)
+        code = ErrorCode.INVALID_UID if "uid" in msg.lower() else ErrorCode.INVALID_REGION
         return JSONResponse(
             status_code=400,
             content={
+                "metadata": {
+                    "request_uid": request.query_params.get("uid", "N/A"),
+                    "request_region": request.query_params.get("region", "N/A"),
+                    "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    "response_time_ms": 0,
+                    "api_version": settings.OB_VERSION,
+                    "cache_hit": False
+                },
+                "data": None,
                 "error": {
-                    "code": "INVALID_INPUT",
+                    "code": code,
                     "message": exc.errors()[0]["msg"],
                     "retryable": False
                 }
