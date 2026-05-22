@@ -12,16 +12,21 @@ logging.basicConfig(level=logging.ERROR)
 
 async def run_batch(file_path: str, region: str):
     """Processes a file containing UIDs and prints results as JSONL."""
-    try:
-        with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+    semaphore = asyncio.Semaphore(10)
 
-        for uid in uids:
+    async def worker(uid: str):
+        async with semaphore:
             try:
                 result = await fetch_player(uid, region)
                 print(result.model_dump_json())
             except Exception as e:
                 print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+
+    try:
+        with open(file_path, 'r') as f:
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
+
+        await asyncio.gather(*(worker(uid) for uid in uids))
     finally:
         await transport.close()
 
@@ -41,8 +46,15 @@ async def main():
         return
 
     if args.health:
-        # Mock health check for CLI
-        print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
+        from core.cache import cache
+        from core.auth import jwt_manager
+
+        health = {
+            "status": "ok",
+            "cache_entries": len(cache._store),
+            "jwt_valid": jwt_manager._token is not None and time.time() < jwt_manager._expires_at
+        }
+        print(json.dumps(health, indent=2))
         return
 
     if args.batch:
