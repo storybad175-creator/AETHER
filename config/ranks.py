@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Mapping for rank integer codes to human-readable rank names.
 Supports both Battle Royale (BR) and Clash Squad (CS) modes.
@@ -22,7 +23,7 @@ RANK_MAP: dict[int, str] = {
     701: "Grandmaster",
 }
 
-def get_rank_name(rank_code: int) -> str:
+def get_rank_name(rank_code: int | None) -> str:
     """Translates integer rank code to string name."""
     if rank_code is None:
         return "Unknown"

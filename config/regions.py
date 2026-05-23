@@ -1,3 +1,4 @@
+from __future__ import annotations
 """
 Supported regions and their corresponding Garena base URLs.
 All 14 regions as of OB53 (April 2026).
@@ -20,6 +21,6 @@ REGION_MAP: dict[str, str] = {
     "NA": "https://client.us.freefiremobile.com",  # NA often shares with US or has its own
 }
 
-def get_region_url(region: str) -> str:
+def get_region_url(region: str) -> str | None:
     """Returns the base URL for a given region code."""
     return REGION_MAP.get(region.upper())
