@@ -1,5 +1,5 @@
 from enum import Enum
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, Union
 
 class ErrorCode(str, Enum):
     INVALID_UID = "INVALID_UID"
@@ -18,7 +18,7 @@ class FFError(Exception):
         code: ErrorCode,
         message: str,
         retryable: bool = False,
-        extra: Optional[Dict[str, Any]] = None
+        extra: Union[Dict[str, Any], None] = None
     ):
         self.code = code
         self.message = message

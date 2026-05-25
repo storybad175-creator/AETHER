@@ -66,7 +66,8 @@ class JWTManager:
             if isinstance(e, FFError):
                 raise
             logger.exception("Unexpected error during JWT refresh")
-            raise FFError(ErrorCode.AUTH_FAILED, f"JWT refresh failed: {str(e)}")
+            # Credentials NEVER appear in log output
+            raise FFError(ErrorCode.AUTH_FAILED, "JWT refresh failed due to a network or server error.")
 
     def force_refresh(self):
         """Invalidates current token to trigger refresh on next get_token call."""

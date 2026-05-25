@@ -20,7 +20,6 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
             self._session = aiohttp.ClientSession(
                 headers={
                     "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
@@ -36,9 +35,16 @@ class AsyncTransport:
 
     async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with retry logic and exponential backoff.
+        Attempt 1: immediate
+        Attempt 2: wait 1 second
+        Attempt 3: wait 3 seconds
+        Attempt 4: wait 7 seconds
         """
         for attempt in range(1, retry_count + 1):
+            if attempt > 1:
+                await self._backoff(attempt - 1)
+
             try:
                 headers = {
                     "Content-Type": "application/x-protobuf",
@@ -72,30 +78,31 @@ class AsyncTransport:
                         if attempt < retry_count:
                             await asyncio.sleep(retry_after)
                             continue
-                        raise FFError(ErrorCode.RATE_LIMITED, "Exceeded Garena API rate limits.", extra={"retry_after": retry_after})
+                        raise FFError(
+                            ErrorCode.RATE_LIMITED,
+                            "Exceeded Garena API rate limits.",
+                            extra={"retry_after": retry_after}
+                        )
 
                     if resp.status >= 500:
                         logger.error(f"Garena server error ({resp.status}). Attempt {attempt}/{retry_count}")
                         if attempt < retry_count:
-                            await self._backoff(attempt)
                             continue
                         raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable.")
 
                     # Handle other non-200 codes
-                    body = await resp.text()
-                    logger.error(f"Unexpected response {resp.status}: {body}")
                     raise FFError(ErrorCode.SERVICE_UNAVAILABLE, f"Unexpected Garena response: {resp.status}")
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 logger.warning(f"Network error on attempt {attempt}: {e}")
                 if attempt < retry_count:
-                    await self._backoff(attempt)
                     continue
                 raise FFError(ErrorCode.TIMEOUT, "Connection to Garena timed out.")
 
-    async def _backoff(self, attempt: int):
+    async def _backoff(self, attempt_index: int):
         """Exponential backoff: 1, 3, 7 seconds."""
-        wait = (2 ** attempt) - 1
+        waits = [1, 3, 7]
+        wait = waits[attempt_index - 1] if attempt_index <= len(waits) else waits[-1]
         await asyncio.sleep(wait)
 
 # Singleton instance

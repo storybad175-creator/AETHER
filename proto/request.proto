@@ -1,5 +1,8 @@
 syntax = "proto3";
 
+package freefire;
+
+// Request sent to /api/v1/account
 message PlayerRequest {
   string uid = 1;
   string region = 2;

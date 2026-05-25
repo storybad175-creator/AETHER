@@ -1,5 +1,6 @@
 import time
 import logging
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
 from core.crypto import aes_decrypt
 from core.proto import decode_response
@@ -7,26 +8,20 @@ from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
 
+logger = logging.getLogger(__name__)
+
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     Decrypts, decodes, and maps raw Garena response bytes to a PlayerData model.
-    Handles nested protobuf messages via Strategy B.
+    Handles nested protobuf messages via recursive Strategy B.
     """
     try:
         # Step 1: AES Decrypt
         decrypted_bytes = aes_decrypt(raw_encrypted)
 
-        # Step 2: Protobuf Decode (Top level)
-        # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
-        raw_msg = decode_response(decrypted_bytes)
-
-        def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
-            return data.get(field_id, default)
-
-        def decode_nested(data: Any) -> Dict[int, Any]:
-            if isinstance(data, bytes):
-                return decode_response(data)
-            return {}
+        # Step 2: Protobuf Decode
+        # Result will be a dict with semantic keys from RESPONSE_FIELD_MAP
+        decoded = decode_response(decrypted_bytes)
 
         def to_str(data: Any) -> Optional[str]:
             if isinstance(data, bytes):
@@ -36,57 +31,61 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                     return None
             return str(data) if data is not None else None
 
-        # --- Sub-message Decoders ---
+        def to_iso(epoch: Optional[int]) -> Optional[str]:
+            if epoch:
+                return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            return None
 
         # 1: Account
-        acc_raw = decode_nested(safe_get(raw_msg, 1))
+        acc = decoded.get("account", {})
         account = {
-            "uid": to_str(safe_get(acc_raw, 101)),
-            "nickname": to_str(safe_get(acc_raw, 102)),
-            "level": safe_get(acc_raw, 103),
-            "exp": safe_get(acc_raw, 104),
-            "region": to_str(safe_get(acc_raw, 105)),
-            "season_id": safe_get(acc_raw, 106),
-            "preferred_mode": to_str(safe_get(acc_raw, 107)) or "Battle Royale",
-            "language": to_str(safe_get(acc_raw, 108)) or "English",
-            "signature": to_str(safe_get(acc_raw, 109)),
-            "honor_score": safe_get(acc_raw, 110),
-            "total_likes": safe_get(acc_raw, 111),
-            "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
-            "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
+            "uid": to_str(acc.get("uid")),
+            "nickname": to_str(acc.get("nickname")),
+            "level": acc.get("level"),
+            "exp": acc.get("exp"),
+            "region": to_str(acc.get("region")),
+            "season_id": acc.get("season_id"),
+            "preferred_mode": to_str(acc.get("preferred_mode")) or "Battle Royale",
+            "language": to_str(acc.get("language")) or "English",
+            "signature": to_str(acc.get("signature")),
+            "honor_score": acc.get("honor_score"),
+            "total_likes": acc.get("total_likes"),
+            "ob_version": to_str(acc.get("ob_version")),
+            "created_at_epoch": acc.get("created_at_epoch"),
+            "created_at": to_iso(acc.get("created_at_epoch")),
+            "last_login_epoch": acc.get("last_login_epoch"),
+            "last_login": to_iso(acc.get("last_login_epoch")),
+            "account_type": "Normal" if acc.get("account_type") == 0 else "Special"
         }
 
         # 2: Rank
-        rank_raw = decode_nested(safe_get(raw_msg, 2))
+        r = decoded.get("rank", {})
         rank = {
             "battle_royale": {
-                "rank_name": get_rank_name(safe_get(rank_raw, 201)),
-                "rank_code": safe_get(rank_raw, 201),
-                "points": safe_get(rank_raw, 202),
-                "max_rank_name": get_rank_name(safe_get(rank_raw, 203)),
-                "max_rank_code": safe_get(rank_raw, 203),
-                "visible": bool(safe_get(rank_raw, 204, True))
+                "rank_name": get_rank_name(r.get("br_rank_code")),
+                "rank_code": r.get("br_rank_code"),
+                "points": r.get("br_points"),
+                "max_rank_name": get_rank_name(r.get("br_max_rank_code")),
+                "max_rank_code": r.get("br_max_rank_code"),
+                "visible": bool(r.get("br_visible", True))
             },
             "clash_squad": {
-                "rank_name": get_rank_name(safe_get(rank_raw, 205)),
-                "rank_code": safe_get(rank_raw, 205),
-                "points": safe_get(rank_raw, 206),
-                "visible": bool(safe_get(rank_raw, 207, True))
+                "rank_name": get_rank_name(r.get("cs_rank_code")),
+                "rank_code": r.get("cs_rank_code"),
+                "points": r.get("cs_points"),
+                "visible": bool(r.get("cs_visible", True))
             }
         }
 
         # 3: Stats
-        stats_raw = decode_nested(safe_get(raw_msg, 3))
+        s_root = decoded.get("stats", {})
 
-        def parse_stat_line(data_bytes: bytes) -> Dict[str, Any]:
-            d = decode_response(data_bytes)
-            m = safe_get(d, 401, 0)
-            w = safe_get(d, 402, 0)
-            k = safe_get(d, 403, 0)
-            de = safe_get(d, 404, 0)
-            hs = safe_get(d, 405, 0)
+        def map_stat_line(d: Dict[str, Any]) -> Dict[str, Any]:
+            m = d.get("matches", 0)
+            w = d.get("wins", 0)
+            k = d.get("kills", 0)
+            de = d.get("deaths", 0)
+            hs = d.get("headshots", 0)
 
             return {
                 "matches": m,
@@ -97,103 +96,104 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                 "kd_ratio": round(k / max(de, 1), 2),
                 "headshots": hs,
                 "headshot_rate": f"{(hs / max(k, 1) * 100):.2f}%",
-                "avg_damage_per_match": round(safe_get(d, 406, 0.0), 2),
-                "booyahs": w
+                "avg_damage_per_match": round(float(d.get("avg_damage", 0.0)), 2),
+                "booyahs": d.get("booyahs", w)
             }
+
+        cs_r_raw = s_root.get("cs_ranked", {})
+        cs_matches = cs_r_raw.get("matches", 0)
+        cs_wins = cs_r_raw.get("wins", 0)
+        cs_kills = cs_r_raw.get("kills", 0)
 
         stats = {
             "battle_royale": {
-                "solo": parse_stat_line(safe_get(stats_raw, 301, b"")),
-                "duo": parse_stat_line(safe_get(stats_raw, 302, b"")),
-                "squad": parse_stat_line(safe_get(stats_raw, 303, b""))
+                "solo": map_stat_line(s_root.get("br_solo", {})),
+                "duo": map_stat_line(s_root.get("br_duo", {})),
+                "squad": map_stat_line(s_root.get("br_squad", {}))
             },
             "clash_squad": {
                 "ranked": {
-                    "matches": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 401, 0),
-                    "wins": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 402, 0),
-                    "win_rate": "0.00%", # Computed by Pydantic or manually if needed
-                    "kills": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 403, 0),
-                    "kd_ratio": 0.0
+                    "matches": cs_matches,
+                    "wins": cs_wins,
+                    "win_rate": f"{(cs_wins / max(cs_matches, 1) * 100):.2f}%",
+                    "kills": cs_kills,
+                    "kd_ratio": round(cs_kills / max(cs_matches - cs_wins, 1), 2)
                 }
             }
         }
-        # Correct CS ranked win rate and KD
-        cs_r = stats["clash_squad"]["ranked"]
-        cs_r["win_rate"] = f"{(cs_r['wins'] / max(cs_r['matches'], 1) * 100):.2f}%"
-        cs_r["kd_ratio"] = round(cs_r["kills"] / max(cs_r["matches"] - cs_r["wins"], 1), 2)
 
         # 4: Social
-        social_raw = decode_nested(safe_get(raw_msg, 4))
-        guild_id = to_str(safe_get(social_raw, 501))
+        soc = decoded.get("social", {})
+        guild_id = to_str(soc.get("guild_id"))
         social = {
             "guild": {
                 "id": guild_id,
-                "name": to_str(safe_get(social_raw, 502)),
-                "level": safe_get(social_raw, 503),
-                "member_count": safe_get(social_raw, 504),
-                "capacity": safe_get(social_raw, 505),
+                "name": to_str(soc.get("guild_name")),
+                "level": soc.get("guild_level"),
+                "member_count": soc.get("guild_member_count"),
+                "capacity": soc.get("guild_capacity"),
                 "leader": {
-                    "uid": to_str(safe_get(social_raw, 506)),
-                    "nickname": to_str(safe_get(social_raw, 507)),
-                    "level": safe_get(social_raw, 508),
-                    "rank_name": get_rank_name(safe_get(social_raw, 509))
+                    "uid": to_str(soc.get("guild_leader_uid")),
+                    "nickname": to_str(soc.get("guild_leader_nickname")),
+                    "level": soc.get("guild_leader_level"),
+                    "rank_name": get_rank_name(soc.get("guild_leader_rank"))
                 }
             } if guild_id else None
         }
 
         # 5: Pet
-        pet_raw = decode_nested(safe_get(raw_msg, 5))
-        pet_name = to_str(safe_get(pet_raw, 601))
+        p = decoded.get("pet", {})
+        pet_name = to_str(p.get("pet_name"))
         pet = {
             "name": pet_name,
-            "level": safe_get(pet_raw, 602),
-            "exp": safe_get(pet_raw, 603),
-            "active_skill": to_str(safe_get(pet_raw, 604)),
-            "skin_id": safe_get(pet_raw, 605),
-            "is_selected": bool(safe_get(pet_raw, 606))
+            "level": p.get("pet_level"),
+            "exp": p.get("pet_exp"),
+            "active_skill": to_str(p.get("pet_active_skill")),
+            "skin_id": p.get("pet_skin_id"),
+            "is_selected": bool(p.get("pet_is_selected"))
         } if pet_name else None
 
         # 6: Cosmetics
-        cosm_raw = decode_nested(safe_get(raw_msg, 6))
+        c = decoded.get("cosmetics", {})
 
         def to_int_list(data: Any) -> list[int]:
             if isinstance(data, list):
-                return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
-            if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                return [int(x) for x in data if str(x).isdigit()]
+            if data is not None:
+                return [int(data)]
             return []
 
         cosmetics = {
-            "avatar_id": safe_get(cosm_raw, 701),
-            "banner_id": safe_get(cosm_raw, 702),
-            "pin_id": safe_get(cosm_raw, 703),
-            "character_id": safe_get(cosm_raw, 704),
-            "equipped_outfit_ids": to_int_list(safe_get(cosm_raw, 705, [])),
-            "equipped_weapon_skin_ids": to_int_list(safe_get(cosm_raw, 706, []))
+            "avatar_id": c.get("avatar_id"),
+            "banner_id": c.get("banner_id"),
+            "pin_id": c.get("pin_id"),
+            "character_id": c.get("character_id"),
+            "equipped_outfit_ids": to_int_list(c.get("equipped_outfit_ids", [])),
+            "equipped_weapon_skin_ids": to_int_list(c.get("equipped_weapon_skin_ids", []))
         }
 
         # 7: Pass
-        pass_raw = decode_nested(safe_get(raw_msg, 7))
+        pas = decoded.get("pass_info", {})
         pass_info = {
-            "booyah_pass_level": safe_get(pass_raw, 801),
-            "fire_pass_status": to_str(safe_get(pass_raw, 802)) or "Basic",
-            "fire_pass_badge_count": safe_get(pass_raw, 803)
+            "booyah_pass_level": pas.get("booyah_pass_level"),
+            "fire_pass_status": to_str(pas.get("fire_pass_status")) or "Basic",
+            "fire_pass_badge_count": pas.get("fire_pass_badge_count")
         }
 
         # 8: Credit
-        cred_raw = decode_nested(safe_get(raw_msg, 8))
+        cred = decoded.get("credit", {})
         credit = {
-            "score": safe_get(cred_raw, 901),
-            "reward_claimed": bool(safe_get(cred_raw, 902)),
-            "summary_period": to_str(safe_get(cred_raw, 903))
+            "score": cred.get("credit_score"),
+            "reward_claimed": bool(cred.get("credit_reward_claimed")),
+            "summary_period": to_str(cred.get("credit_summary_period"))
         }
 
         # 9: Ban
-        ban_raw = decode_nested(safe_get(raw_msg, 9))
+        bn = decoded.get("ban", {})
         ban = {
-            "is_banned": bool(safe_get(ban_raw, 1001)),
-            "ban_period": to_str(safe_get(ban_raw, 1002)),
-            "ban_type": to_str(safe_get(ban_raw, 1003))
+            "is_banned": bool(bn.get("is_banned")),
+            "ban_period": to_str(bn.get("ban_period")),
+            "ban_type": to_str(bn.get("ban_type"))
         }
 
         return PlayerData(
@@ -208,9 +208,19 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             ban=ban
         )
 
+    except FFError:
+        raise
     except Exception as e:
         logger.exception("Decoding error")
+        # Check for possible key rotation (FM-04)
+        is_proto_error = any(x in str(e).lower() for x in ["tag", "wire", "varint", "index out of range"])
+        extra = {}
+        if is_proto_error:
+            logger.warning("Decryption succeeded but protobuf parsing failed. POSSIBLE AES KEY ROTATION DETECTED.")
+            extra = {"possible_key_rotation": True, "action": "Update AES_KEY and AES_IV in .env"}
+
         raise FFError(
             ErrorCode.DECODE_ERROR,
-            f"Failed to decode player data: {str(e)}"
+            f"Failed to decode player data: {str(e)}",
+            extra=extra
         )
