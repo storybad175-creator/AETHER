@@ -1,13 +1,41 @@
 import asyncio
 import time
+import logging
 from fastapi import APIRouter, Query
-from typing import List, Optional
+from typing import List
 from core.fetcher import fetch_player
-from api.schemas import PlayerResponse
+from api.schemas import PlayerResponse, PlayerRequest
 from config.regions import REGION_MAP
 from config.settings import settings
+from api.errors import FFError, ErrorCode
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
+
+async def safe_fetch(uid: str, region: str) -> PlayerResponse:
+    """Safe wrapper for batch fetching to prevent one failure from stopping all."""
+    try:
+        # Pre-validate before starting task
+        PlayerRequest(uid=uid, region=region)
+        return await fetch_player(uid, region)
+    except Exception as e:
+        logger.error(f"Batch fetch failed for {uid} ({region}): {e}")
+        code = ErrorCode.INVALID_UID if "uid" in str(e).lower() else ErrorCode.SERVICE_UNAVAILABLE
+        return PlayerResponse(
+            metadata={
+                "request_uid": uid,
+                "request_region": region,
+                "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                "response_time_ms": 0,
+                "api_version": settings.OB_VERSION,
+                "cache_hit": False
+            },
+            error={
+                "code": code,
+                "message": str(e),
+                "retryable": False
+            }
+        )
 
 @router.get("/player", response_model=PlayerResponse)
 async def get_player(
@@ -23,8 +51,8 @@ async def get_players_batch(
     region: str = Query(..., description="Region code")
 ):
     """Fetches multiple players concurrently (max 10)."""
-    uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
-    tasks = [fetch_player(uid, region) for uid in uid_list]
+    uid_list = list(dict.fromkeys([uid.strip() for uid in uids.split(",") if uid.strip()]))[:10]
+    tasks = [safe_fetch(uid, region) for uid in uid_list]
     return await asyncio.gather(*tasks)
 
 @router.get("/health")
