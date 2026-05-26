@@ -25,8 +25,8 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
         req = PlayerRequest(uid=uid, region=region)
         uid = req.uid
         region = req.region
-    except Exception as e:
-        # This will be caught by the outer try-except if not handled
+    except Exception:
+        # Re-raise for the middleware or safe_fetch to handle
         raise
 
     # 2. Cache Check
@@ -73,7 +73,12 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             encrypted_request = aes_encrypt(proto_bytes)
 
             # 6. Network Transport
-            raw_response = await transport.post(url, encrypted_request)
+            try:
+                raw_response = await transport.post(url, encrypted_request)
+            except FFError as e:
+                if e.code == ErrorCode.PLAYER_NOT_FOUND:
+                    e.message += " Player may exist in another region. Try: IND, BR, SG, ID."
+                raise
 
             # 7. Decrypt & Decode
             player_data = decode_player_data(raw_response)

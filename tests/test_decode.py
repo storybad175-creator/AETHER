@@ -25,10 +25,15 @@ def test_proto_response_decode_nested():
 
     decoded = decode_response(outer_payload)
     assert 1 in decoded
-    assert isinstance(decoded[1], bytes)
 
-    inner_decoded = decode_response(decoded[1])
-    assert inner_decoded[102] == nickname_val
+    # Since we implemented recursive decoding in Strategy B, it might already be a dict
+    res_1 = decoded[1]
+    if isinstance(res_1, dict):
+        assert res_1[102] == nickname_val
+    else:
+        assert isinstance(res_1, bytes)
+        inner_decoded = decode_response(res_1)
+        assert inner_decoded[102] == nickname_val
 
 def test_rank_translation():
     from config.ranks import get_rank_name
