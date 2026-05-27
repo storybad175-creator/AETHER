@@ -50,10 +50,10 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_raw(data: bytes) -> Dict[str, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursive: Decodes nested messages using RESPONSE_FIELD_MAP for semantic keys.
     """
     result = {}
     pos = 0
@@ -61,33 +61,53 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
 
+        # Get semantic name if available
+        field_name = RESPONSE_FIELD_MAP.get(field_id, field_id)
+
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            result[field_name] = val
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            result[field_name] = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
-        elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
+        elif wire_type == 2: # Length-delimited
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
-            if field_id in result:
-                # Handle repeated fields
-                if not isinstance(result[field_id], list):
-                    result[field_id] = [result[field_id]]
-                result[field_id].append(val)
+            # Heuristic for nested message:
+            # If field_id is in a range known to be a message OR it parses successfully as one
+            is_nested = field_id in {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
+            if is_nested:
+                try:
+                    # Attempt recursive decode
+                    nested_val = decode_response_raw(val)
+                    # If it returns an empty dict or very few fields, it might just be a string/bytes
+                    if nested_val:
+                        val = nested_val
+                except Exception:
+                    pass # Fallback to raw bytes if decoding fails
+            elif isinstance(val, bytes):
+                # Try UTF-8 decode for strings
+                try:
+                    val = val.decode('utf-8')
+                except UnicodeDecodeError:
+                    pass
+
+            if field_name in result:
+                if not isinstance(result[field_name], list):
+                    result[field_name] = [result[field_name]]
+                result[field_name].append(val)
             else:
-                result[field_id] = val
+                result[field_name] = val
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            result[field_name] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
             raise ValueError(f"Unsupported wire type: {wire_type}")
@@ -110,6 +130,6 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
     return encode_request_raw(uid, region, version)
 
-def decode_response(data: bytes) -> Dict[int, Any]:
+def decode_response(data: bytes) -> Dict[str, Any]:
     """Entry point for decoding player responses."""
     return decode_response_raw(data)
