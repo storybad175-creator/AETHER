@@ -3,11 +3,69 @@ import time
 from fastapi import APIRouter, Query
 from typing import List, Optional
 from core.fetcher import fetch_player
-from api.schemas import PlayerResponse
+from api.schemas import PlayerResponse, PlayerRequest
+from api.errors import FFError, ErrorCode
 from config.regions import REGION_MAP
 from config.settings import settings
+from pydantic import ValidationError
 
 router = APIRouter()
+
+async def safe_fetch(uid: str, region: str) -> PlayerResponse:
+    """Safely fetch player data and wrap any errors into a PlayerResponse."""
+    try:
+        # Explicit validation check for batch
+        PlayerRequest(uid=uid, region=region)
+        return await fetch_player(uid, region)
+    except ValidationError as e:
+        return PlayerResponse(
+            metadata={
+                "request_uid": uid,
+                "request_region": region,
+                "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                "response_time_ms": 0,
+                "api_version": settings.OB_VERSION,
+                "cache_hit": False
+            },
+            error={
+                "code": ErrorCode.INVALID_UID if "uid" in str(e).lower() else ErrorCode.INVALID_REGION,
+                "message": e.errors()[0]["msg"],
+                "retryable": False
+            }
+        )
+    except FFError as e:
+        return PlayerResponse(
+            metadata={
+                "request_uid": uid,
+                "request_region": region,
+                "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                "response_time_ms": 0,
+                "api_version": settings.OB_VERSION,
+                "cache_hit": False
+            },
+            error={
+                "code": e.code,
+                "message": e.message,
+                "retryable": e.retryable,
+                "extra": e.extra
+            }
+        )
+    except Exception:
+        return PlayerResponse(
+            metadata={
+                "request_uid": uid,
+                "request_region": region,
+                "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                "response_time_ms": 0,
+                "api_version": settings.OB_VERSION,
+                "cache_hit": False
+            },
+            error={
+                "code": ErrorCode.SERVICE_UNAVAILABLE,
+                "message": "An unexpected error occurred during batch fetch.",
+                "retryable": False
+            }
+        )
 
 @router.get("/player", response_model=PlayerResponse)
 async def get_player(
@@ -23,8 +81,8 @@ async def get_players_batch(
     region: str = Query(..., description="Region code")
 ):
     """Fetches multiple players concurrently (max 10)."""
-    uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
-    tasks = [fetch_player(uid, region) for uid in uid_list]
+    uid_list = list(dict.fromkeys(uid.strip() for uid in uids.split(",") if uid.strip()))[:10]
+    tasks = [safe_fetch(uid, region) for uid in uid_list]
     return await asyncio.gather(*tasks)
 
 @router.get("/health")
