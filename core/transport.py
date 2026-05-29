@@ -20,7 +20,6 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
             self._session = aiohttp.ClientSession(
                 headers={
                     "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
@@ -95,7 +94,8 @@ class AsyncTransport:
 
     async def _backoff(self, attempt: int):
         """Exponential backoff: 1, 3, 7 seconds."""
-        wait = (2 ** attempt) - 1
+        waits = [0, 1, 3, 7]
+        wait = waits[min(attempt, len(waits)-1)]
         await asyncio.sleep(wait)
 
 # Singleton instance

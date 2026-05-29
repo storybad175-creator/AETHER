@@ -53,10 +53,11 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports returning data with integer field IDs.
     """
     result = {}
     pos = 0
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
@@ -77,8 +78,6 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -90,7 +89,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            raise ValueError(f"Unsupported wire type: {wire_type} at pos {pos-1}")
 
     return result
 
@@ -110,6 +109,8 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
     return encode_request_raw(uid, region, version)
 
-def decode_response(data: bytes) -> Dict[int, Any]:
+def decode_response(data: bytes | dict) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    if isinstance(data, dict):
+        return data
     return decode_response_raw(data)
