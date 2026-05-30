@@ -10,6 +10,7 @@ class ErrorCode(str, Enum):
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     DECODE_ERROR = "DECODE_ERROR"
     TIMEOUT = "TIMEOUT"
+    INTERNAL_ERROR = "INTERNAL_ERROR"
 
 class FFError(Exception):
     """Custom exception for Free Fire API errors."""
@@ -36,4 +37,5 @@ ERROR_HTTP_MAP = {
     ErrorCode.DECODE_ERROR: 503,
     ErrorCode.SERVICE_UNAVAILABLE: 503,
     ErrorCode.TIMEOUT: 503,
+    ErrorCode.INTERNAL_ERROR: 500,
 }
