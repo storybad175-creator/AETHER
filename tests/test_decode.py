@@ -24,11 +24,10 @@ def test_proto_response_decode_nested():
     outer_payload = b"\x0a" + encode_varint(len(inner_payload)) + inner_payload
 
     decoded = decode_response(outer_payload)
-    assert 1 in decoded
-    assert isinstance(decoded[1], bytes)
-
-    inner_decoded = decode_response(decoded[1])
-    assert inner_decoded[102] == nickname_val
+    # Strategy B now returns semantic names
+    assert "account" in decoded
+    assert isinstance(decoded["account"], dict)
+    assert decoded["account"]["nickname"] == nickname_val
 
 def test_rank_translation():
     from config.ranks import get_rank_name

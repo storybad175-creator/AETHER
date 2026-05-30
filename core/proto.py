@@ -50,13 +50,19 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_raw(data: bytes) -> Dict[str, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursively decodes nested messages based on RESPONSE_FIELD_MAP.
     """
     result = {}
     pos = 0
+
+    # Field IDs that are known to be messages (from RESPONSE_FIELD_MAP)
+    # Strategy B uses the integer IDs as keys during decoding,
+    # and then translates them to semantic names.
+    MESSAGE_FIELD_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
@@ -66,28 +72,37 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         field_id = tag >> 3
         wire_type = tag & 0x07
 
+        # Get semantic name from map, fallback to string ID
+        name = RESPONSE_FIELD_MAP.get(field_id, str(field_id))
+
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            result[name] = val
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            result[name] = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
         elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
-            if field_id in result:
+            if field_id in MESSAGE_FIELD_IDS:
+                try:
+                    # Attempt recursive decode
+                    val = decode_response_raw(val)
+                except Exception:
+                    # If it fails, treat as raw bytes (e.g. false positive message type)
+                    pass
+
+            if name in result:
                 # Handle repeated fields
-                if not isinstance(result[field_id], list):
-                    result[field_id] = [result[field_id]]
-                result[field_id].append(val)
+                if not isinstance(result[name], list):
+                    result[name] = [result[name]]
+                result[name].append(val)
             else:
-                result[field_id] = val
+                result[name] = val
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            result[name] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
             raise ValueError(f"Unsupported wire type: {wire_type}")
@@ -110,6 +125,6 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
     return encode_request_raw(uid, region, version)
 
-def decode_response(data: bytes) -> Dict[int, Any]:
+def decode_response(data: bytes) -> Dict[str, Any]:
     """Entry point for decoding player responses."""
     return decode_response_raw(data)
