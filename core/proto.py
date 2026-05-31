@@ -77,8 +77,16 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Recursive Strategy B: identify nested message field IDs
+            # Top-level (1-9) and Stats sub-levels (301-304)
+            if field_id in list(range(1, 10)) + list(range(301, 305)):
+                try:
+                    # Attempt to decode as nested message
+                    val = decode_response_raw(val)
+                except Exception:
+                    # If decoding fails, it might be a raw string/bytes, keep as is
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):

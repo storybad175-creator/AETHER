@@ -1,7 +1,10 @@
 import binascii
+import logging
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 from config.settings import settings
+
+logger = logging.getLogger(__name__)
 
 class AESCipher:
     """
@@ -10,10 +13,15 @@ class AESCipher:
     """
     def __init__(self):
         try:
+            # Strict validation: Key must be 32 bytes (64 hex), IV must be 16 bytes (32 hex)
+            if len(settings.AES_KEY) != 64 or len(settings.AES_IV) != 32:
+                raise ValueError("AES_KEY must be 64 hex chars and AES_IV must be 32 hex chars.")
+
             self.key = binascii.unhexlify(settings.AES_KEY)
             self.iv = binascii.unhexlify(settings.AES_IV)
-        except binascii.Error:
-            # Fallback for testing or if keys are not hex
+        except (binascii.Error, ValueError) as e:
+            logger.warning(f"AES key/IV validation failed: {e}. Falling back to default or mock keys.")
+            # Fallback for testing or if keys are not valid hex
             self.key = settings.AES_KEY.encode('utf-8').ljust(32, b'\0')[:32]
             self.iv = settings.AES_IV.encode('utf-8').ljust(16, b'\0')[:16]
 
