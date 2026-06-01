@@ -25,8 +25,8 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
         req = PlayerRequest(uid=uid, region=region)
         uid = req.uid
         region = req.region
-    except Exception as e:
-        # This will be caught by the outer try-except if not handled
+    except Exception:
+        # Pydantic validation errors are caught by FastAPI middleware or CLI
         raise
 
     # 2. Cache Check
@@ -100,5 +100,5 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             logger.exception(f"Unexpected error fetching player {uid} ({region})")
             raise FFError(
                 ErrorCode.SERVICE_UNAVAILABLE,
-                f"An unexpected error occurred: {str(e)}"
+                f"An unexpected error occurred during fetch: {str(e)}"
             )

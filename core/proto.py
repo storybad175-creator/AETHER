@@ -50,13 +50,16 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_raw(data: bytes, is_nested: bool = False) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports recursive nested messages by returning a Dict[int, Any].
     """
     result = {}
     pos = 0
+    # Field IDs that are known to be messages in the Garena pipeline
+    MESSAGE_FIELD_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
@@ -77,8 +80,15 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Check if this field should be recursively decoded as a message
+            if field_id in MESSAGE_FIELD_IDS:
+                try:
+                    # Attempt recursive decode
+                    val = decode_response_raw(val, is_nested=True)
+                except Exception:
+                    # Fallback to raw bytes if decoding fails (might be a string)
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -90,7 +100,14 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types to stay robust
+            if wire_type == 3: # Start group (deprecated)
+                pass
+            elif wire_type == 4: # End group (deprecated)
+                pass
+            else:
+                logger.debug(f"Unknown wire type {wire_type} at pos {pos}")
+                break
 
     return result
 
