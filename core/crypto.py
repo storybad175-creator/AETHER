@@ -1,21 +1,34 @@
 import binascii
+import logging
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 from config.settings import settings
 
+logger = logging.getLogger(__name__)
+
 class AESCipher:
     """
     AES-CBC encryption and decryption using PKCS7 padding.
-    Key and IV are sourced from the application settings.
+    Key and IV are sourced from the application settings and must be hex-encoded strings.
     """
     def __init__(self):
         try:
+            # Validate and unhexlify AES KEY (32 bytes = 64 hex chars)
+            if len(settings.AES_KEY) != 64:
+                 raise ValueError("AES_KEY must be a 64-character hex string (32 bytes).")
             self.key = binascii.unhexlify(settings.AES_KEY)
+
+            # Validate and unhexlify AES IV (16 bytes = 32 hex chars)
+            if len(settings.AES_IV) != 32:
+                raise ValueError("AES_IV must be a 32-character hex string (16 bytes).")
             self.iv = binascii.unhexlify(settings.AES_IV)
-        except binascii.Error:
-            # Fallback for testing or if keys are not hex
-            self.key = settings.AES_KEY.encode('utf-8').ljust(32, b'\0')[:32]
-            self.iv = settings.AES_IV.encode('utf-8').ljust(16, b'\0')[:16]
+
+        except (binascii.Error, ValueError) as e:
+            logger.error(f"Cryptography initialization failed: {e}")
+            # We provide safe-dummy values for CI/Startup if keys are not set,
+            # but production requires real keys.
+            self.key = b'\x00' * 32
+            self.iv = b'\x00' * 16
 
     def encrypt(self, raw: bytes) -> bytes:
         """Encrypts raw bytes using AES-CBC with PKCS7 padding."""

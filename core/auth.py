@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 class JWTManager:
     """
     Manages the Garena MajorLogin JWT authentication lifecycle.
-    Includes auto-refresh and proactive expiry handling.
+    Includes proactive refresh 60 seconds before actual token expiry.
     """
     def __init__(self):
         self._token: Optional[str] = None
@@ -44,7 +44,7 @@ class JWTManager:
         }
 
         try:
-            # We use a raw post here to avoid bearer token loop
+            # We use the shared transport session to avoid resource leakage
             async with transport.session.post(url, json=payload, timeout=10) as resp:
                 if resp.status != 200:
                     logger.error(f"MajorLogin failed with status {resp.status}")
@@ -55,6 +55,9 @@ class JWTManager:
 
                 data = await resp.json()
                 self._token = data.get("jwt")
+
+                if not self._token:
+                     raise FFError(ErrorCode.AUTH_FAILED, "No JWT returned in MajorLogin response.")
 
                 # Default expiry 24 hours if not provided
                 expires_in = data.get("expires_in", 86400)
