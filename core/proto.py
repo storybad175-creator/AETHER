@@ -53,7 +53,7 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports nested messages by recursively decoding wire type 2 if it looks like a message.
     """
     result = {}
     pos = 0
@@ -77,8 +77,15 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Heuristic: If field_id is in a known message range, try to decode it recursively.
+            # Common top-level and sub-message IDs: 1-9, 301-304, 101-115, etc.
+            if field_id in [1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304]:
+                try:
+                    # Try to decode recursively. If it fails, keep it as bytes.
+                    val = decode_response_raw(val)
+                except Exception:
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
