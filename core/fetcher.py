@@ -20,13 +20,12 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
     """
     start_time = time.monotonic()
 
-    # 1. Validation (Indirectly via PlayerRequest Pydantic model)
+    # 1. Validation
     try:
-        req = PlayerRequest(uid=uid, region=region)
+        req = PlayerRequest(uid=str(uid), region=region)
         uid = req.uid
         region = req.region
-    except Exception as e:
-        # This will be caught by the outer try-except if not handled
+    except Exception:
         raise
 
     # 2. Cache Check
@@ -48,7 +47,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
     # 3. Lock per UID/Region to prevent stampede
     lock = await cache.get_lock(uid, region)
     async with lock:
-        # Check again in case another coroutine filled it while we waited
+        # Double-check cache after acquiring lock
         cached_data = cache.get(uid, region)
         if cached_data:
             duration = int((time.monotonic() - start_time) * 1000)
@@ -65,17 +64,17 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             )
 
         try:
-            # 4. Build Request
+            # 4. Build Request URL
             url = f"{get_region_url(region)}/api/v1/account"
 
-            # 5. Encode & Encrypt
+            # 5. Encode & Encrypt Request
             proto_bytes = encode_request(uid, region, settings.OB_VERSION)
             encrypted_request = aes_encrypt(proto_bytes)
 
             # 6. Network Transport
             raw_response = await transport.post(url, encrypted_request)
 
-            # 7. Decrypt & Decode
+            # 7. Decrypt & Decode Response
             player_data = decode_player_data(raw_response)
 
             # 8. Update Cache
@@ -100,5 +99,5 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             logger.exception(f"Unexpected error fetching player {uid} ({region})")
             raise FFError(
                 ErrorCode.SERVICE_UNAVAILABLE,
-                f"An unexpected error occurred: {str(e)}"
+                f"An unexpected error occurred during fetch: {str(e)}"
             )

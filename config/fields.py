@@ -11,7 +11,6 @@ REQUEST_FIELD_MAP = {
 }
 
 # Response Field IDs (Strategy B) - Grouped by Category
-# Note: These are example mappings based on the target schema
 RESPONSE_FIELD_MAP = {
     # Account Info
     1: "account",
@@ -48,7 +47,7 @@ RESPONSE_FIELD_MAP = {
     303: "br_squad",
     304: "cs_ranked",
 
-    # StatLine sub-fields (usually nested or flat with prefixes)
+    # StatLine sub-fields
     401: "matches",
     402: "wins",
     403: "kills",
