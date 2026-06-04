@@ -2,30 +2,39 @@ import time
 import logging
 from typing import Any, Dict, Optional, Union
 from core.crypto import aes_decrypt
-from core.proto import decode_response
+from core.proto import decode_response, decode_varint
 from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
 
+logger = logging.getLogger(__name__)
+
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     Decrypts, decodes, and maps raw Garena response bytes to a PlayerData model.
-    Handles nested protobuf messages via Strategy B.
+    Handles nested protobuf messages via Strategy B mapping.
     """
     try:
         # Step 1: AES Decrypt
         decrypted_bytes = aes_decrypt(raw_encrypted)
 
         # Step 2: Protobuf Decode (Top level)
-        # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
         raw_msg = decode_response(decrypted_bytes)
 
-        def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
+        def safe_get(data: Any, field_id: int, default: Any = None) -> Any:
+            if not isinstance(data, dict):
+                return default
             return data.get(field_id, default)
 
         def decode_nested(data: Any) -> Dict[int, Any]:
+            """Recursively decodes nested messages if they are bytes (Strategy B)."""
+            if isinstance(data, dict):
+                return data
             if isinstance(data, bytes):
-                return decode_response(data)
+                try:
+                    return decode_response(data)
+                except:
+                    return {}
             return {}
 
         def to_str(data: Any) -> Optional[str]:
@@ -54,7 +63,9 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
             "created_at_epoch": safe_get(acc_raw, 113),
+            "created_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(safe_get(acc_raw, 113))) if safe_get(acc_raw, 113) else None,
             "last_login_epoch": safe_get(acc_raw, 114),
+            "last_login": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(safe_get(acc_raw, 114))) if safe_get(acc_raw, 114) else None,
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -80,8 +91,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         # 3: Stats
         stats_raw = decode_nested(safe_get(raw_msg, 3))
 
-        def parse_stat_line(data_bytes: bytes) -> Dict[str, Any]:
-            d = decode_response(data_bytes)
+        def parse_stat_line(data: Any) -> Dict[str, Any]:
+            d = decode_nested(data)
             m = safe_get(d, 401, 0)
             w = safe_get(d, 402, 0)
             k = safe_get(d, 403, 0)
@@ -103,21 +114,20 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         stats = {
             "battle_royale": {
-                "solo": parse_stat_line(safe_get(stats_raw, 301, b"")),
-                "duo": parse_stat_line(safe_get(stats_raw, 302, b"")),
-                "squad": parse_stat_line(safe_get(stats_raw, 303, b""))
+                "solo": parse_stat_line(safe_get(stats_raw, 301)),
+                "duo": parse_stat_line(safe_get(stats_raw, 302)),
+                "squad": parse_stat_line(safe_get(stats_raw, 303))
             },
             "clash_squad": {
                 "ranked": {
-                    "matches": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 401, 0),
-                    "wins": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 402, 0),
-                    "win_rate": "0.00%", # Computed by Pydantic or manually if needed
-                    "kills": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 403, 0),
+                    "matches": safe_get(decode_nested(safe_get(stats_raw, 304)), 401, 0),
+                    "wins": safe_get(decode_nested(safe_get(stats_raw, 304)), 402, 0),
+                    "win_rate": "0.00%",
+                    "kills": safe_get(decode_nested(safe_get(stats_raw, 304)), 403, 0),
                     "kd_ratio": 0.0
                 }
             }
         }
-        # Correct CS ranked win rate and KD
         cs_r = stats["clash_squad"]["ranked"]
         cs_r["win_rate"] = f"{(cs_r['wins'] / max(cs_r['matches'], 1) * 100):.2f}%"
         cs_r["kd_ratio"] = round(cs_r["kills"] / max(cs_r["matches"] - cs_r["wins"], 1), 2)
@@ -158,9 +168,23 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         def to_int_list(data: Any) -> list[int]:
             if isinstance(data, list):
-                return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
+                result = []
+                for item in data:
+                    result.extend(to_int_list(item))
+                return result
             if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                # Handle Strategy B packed repeated varints
+                result = []
+                pos = 0
+                while pos < len(data):
+                    try:
+                        val, pos = decode_varint(data, pos)
+                        result.append(val)
+                    except:
+                        break
+                return result
+            if isinstance(data, int):
+                return [data]
             return []
 
         cosmetics = {
@@ -209,6 +233,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         )
 
     except Exception as e:
+        if isinstance(e, FFError):
+            raise
         logger.exception("Decoding error")
         raise FFError(
             ErrorCode.DECODE_ERROR,

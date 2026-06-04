@@ -1,3 +1,4 @@
+from __future__ import annotations
 from typing import Optional, List, Annotated, Union
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from config.regions import REGION_MAP
@@ -80,10 +81,10 @@ class StatLine(BaseModel):
     win_rate: str = "0.00%"
     kills: int = 0
     deaths: int = 0
-    kd_ratio: float = 0.0
+    kd_ratio: Annotated[float, Field(ge=0.0)] = 0.0
     headshots: int = 0
     headshot_rate: str = "0.00%"
-    avg_damage_per_match: float = 0.0
+    avg_damage_per_match: Annotated[float, Field(ge=0.0)] = 0.0
     booyahs: int = 0
 
 class BRStats(BaseModel):
@@ -96,7 +97,7 @@ class CSRankedStats(BaseModel):
     wins: int = 0
     win_rate: str = "0.00%"
     kills: int = 0
-    kd_ratio: float = 0.0
+    kd_ratio: Annotated[float, Field(ge=0.0)] = 0.0
 
 class StatsInfo(BaseModel):
     battle_royale: BRStats
