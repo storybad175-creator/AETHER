@@ -50,10 +50,10 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_raw(data: bytes, recursive: bool = True) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports recursive decoding of nested messages.
     """
     result = {}
     pos = 0
@@ -61,7 +61,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
@@ -72,15 +72,26 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         elif wire_type == 1: # 64-bit
             result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
-        elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
+        elif wire_type == 2: # Length-delimited
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Heuristic: Recursive decoding for specific range of field IDs known to be messages
+            # Top-level IDs (1-9) and sub-stats IDs (301-304) are messages
+            should_recurse = recursive and (1 <= field_id <= 9 or 301 <= field_id <= 304)
+
+            if should_recurse:
+                try:
+                    # Attempt to decode as nested message
+                    nested = decode_response_raw(val, recursive=True)
+                    if nested:
+                        val = nested
+                except Exception:
+                    # Fallback to raw bytes if decoding fails
+                    pass
+
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -90,7 +101,9 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types to maintain resilience
+            logger.debug(f"Skipping unknown wire type {wire_type} for field {field_id}")
+            break
 
     return result
 
