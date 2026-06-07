@@ -13,7 +13,7 @@ except (ImportError, AttributeError):
     HAS_COMPILED = False
     logger.info("Protoc compiled modules not found. Using raw Strategy B parser.")
 
-# --- Strategy B: Raw Protobuf Parser ---
+# --- Strategy B: Recursive Raw Protobuf Parser ---
 
 def encode_varint(value: int) -> bytes:
     """Encodes an integer into a protobuf varint."""
@@ -33,6 +33,8 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
     result = 0
     shift = 0
     while True:
+        if pos >= len(data):
+            raise IndexError("Truncated varint")
         b = data[pos]
         result |= (b & 0x7F) << shift
         pos += 1
@@ -41,58 +43,67 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
     return result, pos
 
-def encode_request_raw(uid: str, region: str, version: str) -> bytes:
-    """Encodes a request using raw binary Strategy B."""
-    def pack_string(field_id: int, value: str) -> bytes:
-        data = value.encode('utf-8')
-        tag = (field_id << 3) | 2 # Wire type 2: Length-delimited
-        return encode_varint(tag) + encode_varint(len(data)) + data
-
-    return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
-
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_recursive(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursively decodes nested messages for identified message field IDs.
     """
     result = {}
     pos = 0
+
+    # Community identified message-type field IDs that should be recursively decoded
+    MESSAGE_FIELD_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
 
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            _append_field(result, field_id, val)
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            val = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
+            _append_field(result, field_id, val)
         elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
-            if field_id in result:
-                # Handle repeated fields
-                if not isinstance(result[field_id], list):
-                    result[field_id] = [result[field_id]]
-                result[field_id].append(val)
+            if field_id in MESSAGE_FIELD_IDS:
+                try:
+                    # Attempt recursive decode
+                    nested = decode_response_recursive(val)
+                    _append_field(result, field_id, nested)
+                except Exception:
+                    # Fallback to raw bytes if decoding fails
+                    _append_field(result, field_id, val)
             else:
-                result[field_id] = val
+                _append_field(result, field_id, val)
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            val = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
+            _append_field(result, field_id, val)
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types
+            logger.debug(f"Skipping unknown wire type {wire_type} for field {field_id}")
+            break
 
     return result
+
+def _append_field(result_dict: Dict[int, Any], field_id: int, value: Any):
+    """Handles repeated fields by appending to a list."""
+    if field_id in result_dict:
+        if not isinstance(result_dict[field_id], list):
+            result_dict[field_id] = [result_dict[field_id]]
+        result_dict[field_id].append(value)
+    else:
+        result_dict[field_id] = value
 
 # --- Public API ---
 
@@ -108,8 +119,14 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
         except Exception as e:
             logger.warning(f"Strategy A encoding failed: {e}. Falling back to Strategy B.")
 
-    return encode_request_raw(uid, region, version)
+    # Strategy B Manual Packing
+    def pack_string(field_id: int, value: str) -> bytes:
+        data = value.encode('utf-8')
+        tag = (field_id << 3) | 2
+        return encode_varint(tag) + encode_varint(len(data)) + data
+
+    return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
-    return decode_response_raw(data)
+    return decode_response_recursive(data)
