@@ -1,19 +1,19 @@
 syntax = "proto3";
 
-// Note: This is a simplified documentation of the response schema.
-// In practice, the API returns a complex nested structure
-// that we decode using Strategy B blackbox field mapping.
+package freefire;
 
-message PlayerResponse {
-  AccountInfo account = 1;
-  RankInfo rank = 2;
-  StatsInfo stats = 3;
-  // ... more fields
-}
+// Note: This is a simplified schema for documentation.
+// The actual decoding uses raw binary field mapping (Strategy B).
 
 message AccountInfo {
   string uid = 101;
   string nickname = 102;
   int32 level = 103;
-  // ...
+  int64 exp = 104;
+  string region = 105;
+}
+
+message PlayerResponse {
+  AccountInfo account = 1;
+  // ... other fields as documented in fields.py
 }

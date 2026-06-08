@@ -2,17 +2,19 @@ import time
 import uuid
 import logging
 import asyncio
-from typing import Dict, List
+from typing import Dict, List, Tuple
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import JSONResponse
 from api.errors import FFError, ErrorCode, ERROR_HTTP_MAP
 from config.settings import settings
 from pydantic import ValidationError
+from fastapi.exceptions import RequestValidationError
 
 logger = logging.getLogger(__name__)
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
+    """Injects a unique X-Request-ID header into every response."""
     async def dispatch(self, request: Request, call_next):
         request_id = str(uuid.uuid4())
         request.state.request_id = request_id
@@ -21,50 +23,53 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         return response
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
+    """
+    In-memory sliding window rate limiter.
+    Limits requests per IP based on settings.RATE_LIMIT_RPM.
+    """
     def __init__(self, app):
         super().__init__(app)
         self.visits: Dict[str, List[float]] = {}
-        # Start background cleanup task
+        self._lock = asyncio.Lock()
         self._cleanup_task = asyncio.create_task(self._cleanup_loop())
 
     async def _cleanup_loop(self):
-        """Periodically removes inactive client IP records."""
+        """Periodically removes inactive client IP records to prevent memory leaks."""
         while True:
-            await asyncio.sleep(300) # Every 5 minutes
-            now = time.time()
-            to_delete = []
-            for ip, ts_list in self.visits.items():
-                # If no requests in the last 5 minutes, consider inactive
-                if not ts_list or now - ts_list[-1] > 300:
-                    to_delete.append(ip)
-
-            for ip in to_delete:
-                del self.visits[ip]
+            await asyncio.sleep(600)
+            async with self._lock:
+                now = time.time()
+                to_delete = [ip for ip, ts in self.visits.items() if not ts or now - ts[-1] > 600]
+                for ip in to_delete:
+                    del self.visits[ip]
 
     async def dispatch(self, request: Request, call_next):
-        client_ip = request.client.host
+        client_ip = request.client.host if request.client else "unknown"
         now = time.time()
 
-        # Filter timestamps within the last 60 seconds
-        self.visits[client_ip] = [t for t in self.visits.get(client_ip, []) if now - t < 60]
+        async with self._lock:
+            # Filter timestamps within the last 60 seconds
+            self.visits[client_ip] = [t for t in self.visits.get(client_ip, []) if now - t < 60]
 
-        if len(self.visits[client_ip]) >= settings.RATE_LIMIT_RPM:
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "error": {
-                        "code": "RATE_LIMITED",
-                        "message": "Too many requests. Please try again later.",
-                        "retryable": True
-                    }
-                },
-                headers={"Retry-After": "60"}
-            )
+            if len(self.visits[client_ip]) >= settings.RATE_LIMIT_RPM:
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "error": {
+                            "code": "RATE_LIMITED",
+                            "message": f"Rate limit exceeded ({settings.RATE_LIMIT_RPM} RPM).",
+                            "retryable": True
+                        }
+                    },
+                    headers={"Retry-After": "60"}
+                )
 
-        self.visits[client_ip].append(now)
+            self.visits[client_ip].append(now)
+
         return await call_next(request)
 
 async def error_handler_middleware(request: Request, call_next):
+    """Global exception handler to ensure all errors return typed JSON."""
     try:
         return await call_next(request)
     except FFError as exc:
@@ -89,25 +94,29 @@ async def error_handler_middleware(request: Request, call_next):
                 }
             }
         )
-    except ValidationError as exc:
+    except (ValidationError, RequestValidationError) as exc:
+        msg = str(exc)
+        if hasattr(exc, "errors"):
+            msg = exc.errors()[0]["msg"]
+
         return JSONResponse(
             status_code=400,
             content={
                 "error": {
                     "code": "INVALID_INPUT",
-                    "message": exc.errors()[0]["msg"],
+                    "message": msg,
                     "retryable": False
                 }
             }
         )
     except Exception as exc:
-        logger.exception("Unhandled exception")
+        logger.exception("Unhandled system exception")
         return JSONResponse(
             status_code=500,
             content={
                 "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": "An unexpected internal error occurred.",
+                    "code": "SERVICE_UNAVAILABLE",
+                    "message": "An unexpected internal server error occurred.",
                     "retryable": False
                 }
             }

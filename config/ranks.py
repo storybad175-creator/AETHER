@@ -18,20 +18,21 @@ RANK_MAP: dict[int, str] = {
     501: "Diamond I", 502: "Diamond II", 503: "Diamond III", 504: "Diamond IV",
     # Heroic
     601: "Heroic",
+    # Master
+    602: "Master",
     # Grandmaster
     701: "Grandmaster",
 }
 
 def get_rank_name(rank_code: int) -> str:
     """Translates integer rank code to string name."""
-    if rank_code is None:
-        return "Unknown"
+    if rank_code is None or rank_code == 0:
+        return "Unranked"
 
-    # Simple logic to handle ranges if exact match not found
     if rank_code in RANK_MAP:
         return RANK_MAP[rank_code]
 
-    # Fallback/Default naming
+    # Fallback/Default naming logic based on community documentation
     if 1 <= rank_code <= 3: return f"Bronze {rank_code}"
     if 4 <= rank_code <= 6: return f"Silver {rank_code-3}"
     if 7 <= rank_code <= 10: return f"Gold {rank_code-6}"
@@ -40,4 +41,4 @@ def get_rank_name(rank_code: int) -> str:
     if rank_code == 19: return "Heroic"
     if rank_code >= 20: return "Grandmaster"
 
-    return "Unknown"
+    return "Unranked"

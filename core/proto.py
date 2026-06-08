@@ -1,7 +1,6 @@
 import struct
 import logging
 from typing import Any, Dict, List, Optional, Union
-from config.fields import REQUEST_FIELD_MAP, RESPONSE_FIELD_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +52,7 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursive: auto-decodes nested messages for identified field IDs.
     """
     result = {}
     pos = 0
@@ -61,7 +60,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
@@ -77,10 +76,14 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Heuristic recursive decoding for identified message types (IDs 1-9 and 301-304)
+            if field_id in range(1, 10) or field_id in range(301, 305):
+                try:
+                    val = decode_response_raw(val)
+                except Exception:
+                    pass # Keep as raw bytes if recursive decode fails
+
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -90,7 +93,8 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types if possible (not implemented for simplicity)
+            break
 
     return result
 
