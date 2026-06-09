@@ -1,4 +1,5 @@
-from typing import Optional, List, Annotated, Union
+from __future__ import annotations
+from typing import Optional, List, Annotated, Dict
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from config.regions import REGION_MAP
 
@@ -37,7 +38,7 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     retryable: bool
-    extra: Optional[dict] = None
+    extra: Optional[Dict] = None
 
 # --- Player Data Sub-Models ---
 
@@ -80,10 +81,10 @@ class StatLine(BaseModel):
     win_rate: str = "0.00%"
     kills: int = 0
     deaths: int = 0
-    kd_ratio: float = 0.0
+    kd_ratio: Annotated[float, Field(ge=0.0)] = 0.0
     headshots: int = 0
     headshot_rate: str = "0.00%"
-    avg_damage_per_match: float = 0.0
+    avg_damage_per_match: Annotated[float, Field(ge=0.0)] = 0.0
     booyahs: int = 0
 
 class BRStats(BaseModel):
@@ -96,11 +97,11 @@ class CSRankedStats(BaseModel):
     wins: int = 0
     win_rate: str = "0.00%"
     kills: int = 0
-    kd_ratio: float = 0.0
+    kd_ratio: Annotated[float, Field(ge=0.0)] = 0.0
 
 class StatsInfo(BaseModel):
     battle_royale: BRStats
-    clash_squad: dict[str, CSRankedStats]
+    clash_squad: Dict[str, CSRankedStats] # Will contain 'ranked' key
 
 class GuildLeader(BaseModel):
     uid: str
@@ -132,8 +133,8 @@ class CosmeticsInfo(BaseModel):
     banner_id: Optional[int] = None
     pin_id: Optional[int] = None
     character_id: Optional[int] = None
-    equipped_outfit_ids: List[int] = []
-    equipped_weapon_skin_ids: List[int] = []
+    equipped_outfit_ids: List[int] = Field(default_factory=list)
+    equipped_weapon_skin_ids: List[int] = Field(default_factory=list)
 
 class PassInfo(BaseModel):
     booyah_pass_level: Optional[int] = None
