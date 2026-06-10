@@ -1,7 +1,6 @@
 import struct
 import logging
 from typing import Any, Dict, List, Optional, Union
-from config.fields import REQUEST_FIELD_MAP, RESPONSE_FIELD_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +16,8 @@ except (ImportError, AttributeError):
 
 def encode_varint(value: int) -> bytes:
     """Encodes an integer into a protobuf varint."""
+    if value < 0:
+        value += (1 << 64) # Handle negative numbers as 64-bit unsigned
     result = bytearray()
     while True:
         bits = value & 0x7F
@@ -33,6 +34,8 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
     result = 0
     shift = 0
     while True:
+        if pos >= len(data):
+            raise IndexError("Unexpected EOF while decoding varint")
         b = data[pos]
         result |= (b & 0x7F) << shift
         pos += 1
@@ -68,31 +71,32 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
 
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            _append_to_result(result, field_id, val)
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            val = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
+            _append_to_result(result, field_id, val)
         elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
-
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
-            if field_id in result:
-                # Handle repeated fields
-                if not isinstance(result[field_id], list):
-                    result[field_id] = [result[field_id]]
-                result[field_id].append(val)
-            else:
-                result[field_id] = val
+            _append_to_result(result, field_id, val)
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            val = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
+            _append_to_result(result, field_id, val)
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            raise ValueError(f"Unsupported wire type: {wire_type} at pos {pos}")
 
     return result
+
+def _append_to_result(result: Dict[int, Any], field_id: int, val: Any):
+    if field_id in result:
+        if not isinstance(result[field_id], list):
+            result[field_id] = [result[field_id]]
+        result[field_id].append(val)
+    else:
+        result[field_id] = val
 
 # --- Public API ---
 
@@ -113,3 +117,12 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
     return decode_response_raw(data)
+
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed repeated varint field."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result

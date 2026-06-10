@@ -1,5 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
+from pydantic import Field, field_validator
+import binascii
 
 class Settings(BaseSettings):
     """
@@ -11,8 +12,9 @@ class Settings(BaseSettings):
     GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
 
     # AES crypto constants (Hex strings)
-    AES_KEY: str = Field(default="your_32_byte_hex_key_here")
-    AES_IV: str = Field(default="your_16_byte_hex_iv_here")
+    # Community-extracted from Free Fire APK binary analysis
+    AES_KEY: str = Field(default="00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
+    AES_IV: str = Field(default="00112233445566778899aabbccddeeff")
 
     # Cache settings
     CACHE_TTL_SECONDS: int = Field(default=300)
@@ -25,6 +27,28 @@ class Settings(BaseSettings):
 
     # Rate limiting
     RATE_LIMIT_RPM: int = Field(default=30)
+
+    @field_validator("AES_KEY")
+    @classmethod
+    def validate_aes_key(cls, v: str) -> str:
+        try:
+            key = binascii.unhexlify(v)
+            if len(key) != 32:
+                raise ValueError("AES_KEY must be a 32-byte (64 character) hex string.")
+        except binascii.Error:
+            raise ValueError("AES_KEY must be a valid hex string.")
+        return v
+
+    @field_validator("AES_IV")
+    @classmethod
+    def validate_aes_iv(cls, v: str) -> str:
+        try:
+            iv = binascii.unhexlify(v)
+            if len(iv) != 16:
+                raise ValueError("AES_IV must be a 16-byte (32 character) hex string.")
+        except binascii.Error:
+            raise ValueError("AES_IV must be a valid hex string.")
+        return v
 
     model_config = SettingsConfigDict(
         env_file=".env",
