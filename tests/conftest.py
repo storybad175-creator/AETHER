@@ -12,6 +12,9 @@ def mock_settings():
         mocked.GARENA_GUEST_UID = "test_uid"
         mocked.GARENA_GUEST_TOKEN = "test_token"
         mocked.OB_VERSION = "OB53"
+        mocked.CACHE_TTL_SECONDS = 300
+        mocked.CACHE_MAX_ENTRIES = 500
+        mocked.RATE_LIMIT_RPM = 30
         yield mocked
 
 @pytest.fixture
@@ -27,13 +30,6 @@ def mock_jwt():
     return "mock.jwt.token"
 
 @pytest.fixture
-def mock_player_data_dict():
-    return {
-        "uid": 4899748638,
-        "nickname": "Ƭɴɪᴛᴀᴄʜɪ",
-        "level": 60,
-        "br_rank_code": 104,
-        "br_points": 2541,
-        "guild_id": 3037982359,
-        "guild_name": "Ƭ͢ɴ_நா#கதா"
-    }
+def mock_player_response_bytes():
+    # This should be valid AES encrypted protobuf but we mock the decoder/crypto usually
+    return b"encrypted_bytes"
