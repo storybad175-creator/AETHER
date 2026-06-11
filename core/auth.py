@@ -20,7 +20,7 @@ class JWTManager:
     async def get_token(self) -> str:
         """
         Returns a valid JWT token.
-        Refreshes if the token is missing, expired, or near expiry.
+        Refreshes if the token is missing, expired, or near expiry (60s window).
         """
         async with self._lock:
             # Proactive refresh: if token expires in less than 60 seconds
@@ -55,6 +55,8 @@ class JWTManager:
 
                 data = await resp.json()
                 self._token = data.get("jwt")
+                if not self._token:
+                     raise FFError(ErrorCode.AUTH_FAILED, "JWT not found in response.")
 
                 # Default expiry 24 hours if not provided
                 expires_in = data.get("expires_in", 86400)
