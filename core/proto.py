@@ -53,10 +53,15 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursive implementation that automatically decodes nested messages
+    for identified message-type field IDs.
     """
     result = {}
     pos = 0
+
+    # Identify field IDs that are known to be nested messages
+    NESTED_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
@@ -74,13 +79,22 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             pos += 8
         elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
             length, pos = decode_varint(data, pos)
-            val = data[pos:pos+length]
+            val_bytes = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Check if this field should be recursively decoded
+            if field_id in NESTED_IDS:
+                try:
+                    # Attempt recursive decode
+                    val = decode_response_raw(val_bytes)
+                except Exception:
+                    # Fallback to raw bytes if decoding fails
+                    val = val_bytes
+            else:
+                val = val_bytes
+
+            # Handle repeated fields
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -90,7 +104,8 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types if possible or raise
+            raise ValueError(f"Unsupported wire type: {wire_type} at pos {pos-1}")
 
     return result
 
