@@ -1,28 +1,34 @@
-# Free Fire UID Verification API — APEX v3.0 UNLIMITED
+# FREE FIRE UID VERIFICATION API — APEX v3.0 UNLIMITED
 
-A high-performance, asynchronous Python API and CLI for fetching comprehensive player data across all 14 Garena regions. Optimized for OB53 (April 2026).
+[![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-green.svg)](https://fastapi.tiangolo.com/)
+[![OB Version](https://img.shields.io/badge/OB_Version-OB53-orange.svg)](#)
 
-## Features
+The definitive, production-ready implementation for fetching comprehensive Free Fire player data across all 14 Garena regions. Engineered for high performance, low-spec compatibility, and long-term maintainability.
 
-- **All 14 Regions Supported**: IND, BR, SG, RU, ID, TW, US, VN, TH, ME, PK, CIS, BD, NA.
-- **Deep Data Retrieval**: Account info, BR/CS ranks, detailed stats (Solo/Duo/Squad), Guild info, Pet details, equipped cosmetics, and ban status.
-- **Robust Architecture**:
-  - AES-CBC payload encryption/decryption.
-  - Dual Protobuf strategy (Compiled / Raw Binary fallback).
-  - JWT lifecycle management with auto-refresh.
-  - TTL In-memory cache with LRU eviction.
-  - Exponential backoff and retry logic.
-- **Dual Interface**: FastAPI web server and a powerful CLI.
+## 🚀 Key Features
 
-## Installation
+- **Multi-Region Support**: Full coverage for all 14 Garena regions (IND, BR, SG, RU, ID, TW, US, VN, TH, ME, PK, CIS, BD, NA).
+- **Deep Data Extraction**: Retrieves 60+ fields including account info, BR/CS rankings, detailed combat stats, guild data, pets, and cosmetics.
+- **Advanced Architecture**:
+  - **AES-CBC Encryption**: Correct wire-protocol encryption using community-extracted keys.
+  - **Recursive Protobuf Strategy**: Dual-mode decoding (Compiled fallback to Raw Binary) for maximum reliability.
+  - **JWT Lifecycle Manager**: Automated authentication with proactive token refresh.
+  - **High-Performance Transport**: Asynchronous `aiohttp` stack with exponential backoff and retry logic.
+  - **Thread-Safe TTL Cache**: In-memory caching with LRU eviction to minimize API latency.
+- **Developer First**:
+  - **Dual Interface**: Fully featured FastAPI web server and a powerful argparse CLI.
+  - **Type Safety**: Pydantic v2 models for all requests and responses.
+  - **Robust Error Handling**: Typed error codes (e.g., `INVALID_UID`, `PLAYER_NOT_FOUND`) with actionable metadata.
 
-### Standard Setup
+## 🛠 Installation
+
+### Standard Environment
 ```bash
 git clone https://github.com/your-repo/ff-api.git
 cd ff-api
 pip install -r requirements.txt
 cp .env.example .env
-# Edit .env with your credentials
 ```
 
 ### Termux (Android)
@@ -30,42 +36,52 @@ cp .env.example .env
 pkg update && pkg upgrade
 pkg install python rust binutils
 pip install -r requirements.txt
+cp .env.example .env
 ```
 
-## Configuration (.env)
+## ⚙️ Configuration (.env)
 
-1. **Garena Guest Credentials**: Use Frida or a proxy (like Burp/Proxyman) to capture the `MajorLogin` request from the Free Fire app to get your guest UID and Token.
-2. **AES Constants**: Key and IV are extracted from the APK's native libraries (`libil2cpp.so` or `libunity.so`).
-3. **OB Version**: Update `OB_VERSION` in `.env` when a new game update is released.
+Edit the `.env` file with your credentials:
 
-## Usage
+1.  **Garena Guest Credentials**:
+    *   Capture the `MajorLogin` request from the Free Fire app using Frida or a proxy (Burp/Proxyman).
+    *   Set `GARENA_GUEST_UID` and `GARENA_GUEST_TOKEN`.
+2.  **AES Constants**:
+    *   `AES_KEY` (32-byte hex) and `AES_IV` (16-byte hex) are extracted from APK analysis (`libil2cpp.so`).
+3.  **OB Version**:
+    *   Update `OB_VERSION` (e.g., `OB53`) when a new game update drops.
 
-### Web Server
+## 🚦 Usage
+
+### Web Server (FastAPI)
+Start the server with automatic port conflict resolution:
 ```bash
 python main.py --port 8080
 ```
-Endpoints:
-- `GET /player?uid={uid}&region={region}`
-- `GET /batch?uids={u1,u2}&region={region}`
-- `GET /health`
-- `GET /regions`
+**Endpoints:**
+- `GET /player?uid={uid}&region={region}`: Fetch detailed player profile.
+- `GET /batch?uids={u1,u2}&region={region}`: Fetch up to 10 players concurrently.
+- `GET /health`: Verify system status and JWT validity.
+- `GET /regions`: List all 14 supported region codes.
 
-### CLI
+### CLI Tool
+Powerful command-line interface for manual lookups and batch processing.
 ```bash
-# Single lookup
+# Single lookup with colorized output
 python cli.py --uid 123456789 --region IND
 
-# Batch lookup from file
+# Batch lookup from file (outputs JSONL)
 python cli.py --batch uids.txt --region SG
 
-# List regions
-python cli.py --regions
+# Health check
+python cli.py --health
 ```
 
-## Testing
+## 🧪 Testing
+The repository includes a comprehensive 4-module pytest suite with mocks for offline verification.
 ```bash
-pytest
+python -m pytest
 ```
 
-## Disclaimer
-This project is for educational and research purposes only. Use responsibly and respect Garena's Terms of Service.
+## 📜 Legal Notice
+This project is an unofficial community effort. It is **not** affiliated with, endorsed by, or associated with Garena. This tool is provided for educational and research purposes only. Use responsibly and in accordance with Garena's Terms of Service.
