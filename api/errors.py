@@ -1,3 +1,4 @@
+from __future__ import annotations
 from enum import Enum
 from typing import Optional, Any, Dict
 
@@ -27,7 +28,7 @@ class FFError(Exception):
         super().__init__(self.message)
 
 # Mapping ErrorCodes to HTTP Status Codes
-ERROR_HTTP_MAP = {
+ERROR_HTTP_MAP: dict[ErrorCode, int] = {
     ErrorCode.INVALID_UID: 400,
     ErrorCode.INVALID_REGION: 400,
     ErrorCode.AUTH_FAILED: 401,

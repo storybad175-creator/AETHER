@@ -1,18 +1,18 @@
+from __future__ import annotations
 """
 Protobuf field ID mappings for request and response messages.
 Based on community reverse-engineering of the Garena Free Fire wire protocol.
 """
 
 # Request Field IDs (Strategy B)
-REQUEST_FIELD_MAP = {
+REQUEST_FIELD_MAP: dict[int, str] = {
     1: "uid",
     2: "region",
     3: "version",
 }
 
 # Response Field IDs (Strategy B) - Grouped by Category
-# Note: These are example mappings based on the target schema
-RESPONSE_FIELD_MAP = {
+RESPONSE_FIELD_MAP: dict[int, str] = {
     # Account Info
     1: "account",
     101: "uid",

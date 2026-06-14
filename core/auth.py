@@ -1,3 +1,4 @@
+from __future__ import annotations
 import time
 import asyncio
 import logging
@@ -20,7 +21,7 @@ class JWTManager:
     async def get_token(self) -> str:
         """
         Returns a valid JWT token.
-        Refreshes if the token is missing, expired, or near expiry.
+        Refreshes if the token is missing, expired, or near expiry (60s window).
         """
         async with self._lock:
             # Proactive refresh: if token expires in less than 60 seconds
@@ -44,19 +45,21 @@ class JWTManager:
         }
 
         try:
-            # We use a raw post here to avoid bearer token loop
+            # Use raw post here to avoid bearer token loop in transport.post
             async with transport.session.post(url, json=payload, timeout=10) as resp:
                 if resp.status != 200:
                     logger.error(f"MajorLogin failed with status {resp.status}")
                     raise FFError(
                         ErrorCode.AUTH_FAILED,
-                        "Failed to authenticate with Garena MajorLogin endpoint."
+                        "Failed to authenticate with Garena MajorLogin endpoint. Check guest credentials."
                     )
 
                 data = await resp.json()
                 self._token = data.get("jwt")
+                if not self._token:
+                    raise FFError(ErrorCode.AUTH_FAILED, "Garena response did not contain a JWT.")
 
-                # Default expiry 24 hours if not provided
+                # Default expiry 24 hours (86400s) if not provided
                 expires_in = data.get("expires_in", 86400)
                 self._expires_at = time.time() + float(expires_in)
 

@@ -1,5 +1,6 @@
 syntax = "proto3";
 
+// Request message for fetching player profile
 message PlayerRequest {
   string uid = 1;
   string region = 2;

@@ -1,13 +1,14 @@
+from __future__ import annotations
 import struct
 import logging
 from typing import Any, Dict, List, Optional, Union
-from config.fields import REQUEST_FIELD_MAP, RESPONSE_FIELD_MAP
 
 logger = logging.getLogger(__name__)
 
 # Try to import compiled proto classes (Strategy A)
 try:
     from proto.compiled import request_pb2, player_pb2
+    # Check if they are real implementations or just stubs
     HAS_COMPILED = hasattr(request_pb2, "PlayerRequest") and hasattr(request_pb2.PlayerRequest, "SerializeToString")
 except (ImportError, AttributeError):
     HAS_COMPILED = False
@@ -33,6 +34,8 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
     result = 0
     shift = 0
     while True:
+        if pos >= len(data):
+            raise IndexError("Truncated varint")
         b = data[pos]
         result |= (b & 0x7F) << shift
         pos += 1
@@ -53,46 +56,62 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports recursive message decoding for identified field IDs.
     """
-    result = {}
+    result: Dict[int, Any] = {}
     pos = 0
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
 
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            _add_to_result(result, field_id, val)
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            if pos + 8 > len(data): break
+            val = struct.unpack("<Q", data[pos:pos+8])[0]
+            _add_to_result(result, field_id, val)
             pos += 8
-        elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
+        elif wire_type == 2: # Length-delimited
             length, pos = decode_varint(data, pos)
+            if pos + length > len(data): break
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
-            if field_id in result:
-                # Handle repeated fields
-                if not isinstance(result[field_id], list):
-                    result[field_id] = [result[field_id]]
-                result[field_id].append(val)
-            else:
-                result[field_id] = val
+            # Heuristic: If it's a known nested message ID, decode it recursively
+            # Top-level: 1:Account, 2:Rank, 3:Stats, 4:Social, 5:Pet, 6:Cosmetics, 7:Pass, 8:Credit, 9:Ban
+            # Stats sub-fields: 301:Solo, 302:Duo, 303:Squad, 304:CS
+            if field_id in {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}:
+                try:
+                    decoded_inner = decode_response_raw(val)
+                    if decoded_inner:
+                        val = decoded_inner
+                except Exception:
+                    pass
+
+            _add_to_result(result, field_id, val)
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            if pos + 4 > len(data): break
+            val = struct.unpack("<I", data[pos:pos+4])[0]
+            _add_to_result(result, field_id, val)
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            break
 
     return result
+
+def _add_to_result(result: Dict[int, Any], field_id: int, val: Any):
+    if field_id in result:
+        if not isinstance(result[field_id], list):
+            result[field_id] = [result[field_id]]
+        result[field_id].append(val)
+    else:
+        result[field_id] = val
 
 # --- Public API ---
 
