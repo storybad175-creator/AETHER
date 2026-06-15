@@ -38,11 +38,31 @@ app.middleware("http")(error_handler_middleware)
 # Include Routes
 app.include_router(router)
 
+def find_available_port(start_port: int, max_attempts: int = 5) -> int:
+    import socket
+    for port in range(start_port, start_port + max_attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("0.0.0.0", port))
+                return port
+            except OSError:
+                continue
+    return start_port
+
 if __name__ == "__main__":
     import sys
     port = settings.SERVER_PORT
     if len(sys.argv) > 1 and sys.argv[1] == "--port":
         port = int(sys.argv[2])
 
-    logger.info(f"API Banner: OB53 UNLIMITED - Active Regions: 14")
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    # FM-09: FastAPI Port Conflict Handling
+    final_port = find_available_port(port)
+    if final_port != port:
+        logger.warning(f"Port {port} in use. Falling back to port {final_port}")
+
+    logger.info(f"API Banner: {settings.OB_VERSION} UNLIMITED - Active Regions: {len(list(router.routes[3].endpoint().keys()) if hasattr(router.routes[3].endpoint, '__name__') and router.routes[3].endpoint.__name__ == 'list_regions' else '14')}")
+    # Fix for active region count logging
+    from config.regions import REGION_MAP
+    logger.info(f"Active Regions: {', '.join(REGION_MAP.keys())}")
+
+    uvicorn.run(app, host="0.0.0.0", port=final_port)

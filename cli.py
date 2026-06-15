@@ -11,17 +11,26 @@ from core.transport import transport
 logging.basicConfig(level=logging.ERROR)
 
 async def run_batch(file_path: str, region: str):
-    """Processes a file containing UIDs and prints results as JSONL."""
+    """Processes a file containing UIDs concurrently and prints results as JSONL."""
     try:
         with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+            # Use a set to avoid duplicate lookups
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
 
-        for uid in uids:
+        async def safe_fetch(uid):
             try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
+                return await fetch_player(uid, region)
             except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+                return {"uid": uid, "error": str(e)}
+
+        tasks = [safe_fetch(uid) for uid in uids]
+        results = await asyncio.gather(*tasks)
+
+        for res in results:
+            if isinstance(res, dict):
+                print(json.dumps(res))
+            else:
+                print(res.model_dump_json())
     finally:
         await transport.close()
 
@@ -33,6 +42,7 @@ async def main():
     parser.add_argument("--regions", action="store_true", help="List supported regions")
     parser.add_argument("--health", action="store_true", help="Check API health")
     parser.add_argument("--format", choices=["pretty", "compact"], default="pretty", help="Output format")
+    parser.add_argument("--no-color", action="store_true", help="Disable colorized output")
 
     args = parser.parse_args()
 
@@ -41,8 +51,25 @@ async def main():
         return
 
     if args.health:
-        # Mock health check for CLI
-        print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
+        from core.auth import jwt_manager
+        from core.cache import cache
+
+        jwt_valid = False
+        try:
+            token = await jwt_manager.get_token()
+            jwt_valid = bool(token)
+        except:
+            pass
+
+        health = {
+            "status": "ok" if jwt_valid else "degraded",
+            "interface": "CLI",
+            "jwt_valid": jwt_valid,
+            "cache_entries": len(cache._store),
+            "regions_supported": len(REGION_MAP)
+        }
+        print(json.dumps(health, indent=2))
+        await transport.close()
         return
 
     if args.batch:

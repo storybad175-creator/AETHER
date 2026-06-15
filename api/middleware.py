@@ -24,6 +24,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app):
         super().__init__(app)
         self.visits: Dict[str, List[float]] = {}
+        self._lock = asyncio.Lock()
         # Start background cleanup task
         self._cleanup_task = asyncio.create_task(self._cleanup_loop())
 
@@ -45,24 +46,36 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         client_ip = request.client.host
         now = time.time()
 
-        # Filter timestamps within the last 60 seconds
-        self.visits[client_ip] = [t for t in self.visits.get(client_ip, []) if now - t < 60]
+        async with self._lock:
+            # Filter timestamps within the last 60 seconds
+            self.visits[client_ip] = [t for t in self.visits.get(client_ip, []) if now - t < 60]
 
-        if len(self.visits[client_ip]) >= settings.RATE_LIMIT_RPM:
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "error": {
-                        "code": "RATE_LIMITED",
-                        "message": "Too many requests. Please try again later.",
-                        "retryable": True
-                    }
-                },
-                headers={"Retry-After": "60"}
-            )
+            if len(self.visits[client_ip]) >= settings.RATE_LIMIT_RPM:
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "error": {
+                            "code": "RATE_LIMITED",
+                            "message": "Too many requests. Please try again later.",
+                            "retryable": True
+                        }
+                    },
+                    headers={"Retry-After": "60"}
+                )
 
-        self.visits[client_ip].append(now)
+            self.visits[client_ip].append(now)
+
         return await call_next(request)
+
+def _get_error_metadata(request: Request) -> dict:
+    return {
+        "request_uid": request.query_params.get("uid") or request.query_params.get("uids", "N/A"),
+        "request_region": request.query_params.get("region", "N/A"),
+        "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        "response_time_ms": 0,
+        "api_version": settings.OB_VERSION,
+        "cache_hit": False
+    }
 
 async def error_handler_middleware(request: Request, call_next):
     try:
@@ -72,14 +85,7 @@ async def error_handler_middleware(request: Request, call_next):
         return JSONResponse(
             status_code=status_code,
             content={
-                "metadata": {
-                    "request_uid": request.query_params.get("uid", "N/A"),
-                    "request_region": request.query_params.get("region", "N/A"),
-                    "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                    "response_time_ms": 0,
-                    "api_version": settings.OB_VERSION,
-                    "cache_hit": False
-                },
+                "metadata": _get_error_metadata(request),
                 "data": None,
                 "error": {
                     "code": exc.code,
@@ -93,6 +99,7 @@ async def error_handler_middleware(request: Request, call_next):
         return JSONResponse(
             status_code=400,
             content={
+                "metadata": _get_error_metadata(request),
                 "error": {
                     "code": "INVALID_INPUT",
                     "message": exc.errors()[0]["msg"],
@@ -105,6 +112,7 @@ async def error_handler_middleware(request: Request, call_next):
         return JSONResponse(
             status_code=500,
             content={
+                "metadata": _get_error_metadata(request),
                 "error": {
                     "code": "INTERNAL_ERROR",
                     "message": "An unexpected internal error occurred.",
