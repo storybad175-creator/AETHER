@@ -21,11 +21,15 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         raw_msg = decode_response(decrypted_bytes)
 
         def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
+            if not isinstance(data, dict):
+                return default
             return data.get(field_id, default)
 
         def decode_nested(data: Any) -> Dict[int, Any]:
             if isinstance(data, bytes):
                 return decode_response(data)
+            if isinstance(data, dict):
+                return data
             return {}
 
         def to_str(data: Any) -> Optional[str]:
@@ -36,10 +40,17 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                     return None
             return str(data) if data is not None else None
 
+        def to_iso8601(epoch: Optional[int]) -> Optional[str]:
+            if not epoch:
+                return None
+            return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
+
         # --- Sub-message Decoders ---
 
         # 1: Account
         acc_raw = decode_nested(safe_get(raw_msg, 1))
+        created_at_epoch = safe_get(acc_raw, 113)
+        last_login_epoch = safe_get(acc_raw, 114)
         account = {
             "uid": to_str(safe_get(acc_raw, 101)),
             "nickname": to_str(safe_get(acc_raw, 102)),
@@ -53,8 +64,10 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "honor_score": safe_get(acc_raw, 110),
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
+            "created_at_epoch": created_at_epoch,
+            "created_at": to_iso8601(created_at_epoch),
+            "last_login_epoch": last_login_epoch,
+            "last_login": to_iso8601(last_login_epoch),
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -158,9 +171,27 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         def to_int_list(data: Any) -> list[int]:
             if isinstance(data, list):
-                return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
+                res = []
+                for x in data:
+                    if isinstance(x, bytes):
+                        # Packed varint list or individual varints
+                        from core.proto import decode_varint
+                        p = 0
+                        while p < len(x):
+                            val, p = decode_varint(x, p)
+                            res.append(val)
+                    else:
+                        res.append(int(x))
+                return res
             if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                # Single packed field
+                from core.proto import decode_varint
+                res = []
+                p = 0
+                while p < len(data):
+                    val, p = decode_varint(data, p)
+                    res.append(val)
+                return res
             return []
 
         cosmetics = {
