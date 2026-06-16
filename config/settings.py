@@ -11,6 +11,9 @@ class Settings(BaseSettings):
     GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
 
     # AES crypto constants (Hex strings)
+    # These must be 32-byte (64 chars) and 16-byte (32 chars) hex strings respectively.
+    # They are community-extracted from Free Fire APK binary analysis (libil2cpp.so).
+    # Placeholder strings below should be replaced in .env with actual extracted values.
     AES_KEY: str = Field(default="your_32_byte_hex_key_here")
     AES_IV: str = Field(default="your_16_byte_hex_iv_here")
 
