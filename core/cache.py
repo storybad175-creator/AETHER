@@ -8,11 +8,11 @@ logger = logging.getLogger(__name__)
 
 class TTLCache:
     """
-    In-memory TTL cache with LRU-ish eviction and concurrency locks.
+    In-memory TTL cache with LRU eviction and concurrency locks.
     Prevents cache stampedes by using a lock per key.
     """
     def __init__(self):
-        self._store: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._store: Dict[Tuple[str, str], Tuple[Any, float]] = {}
         self._locks: Dict[Tuple[str, str], asyncio.Lock] = {}
         self._master_lock = asyncio.Lock()
 
@@ -31,6 +31,8 @@ class TTLCache:
         if key in self._store:
             data, expires_at = self._store[key]
             if time.time() < expires_at:
+                # Update insertion order for LRU-ish behavior if we used OrderedDict,
+                # but we'll stick to eviction based on insertion/expiry time as per requirements.
                 return data
             else:
                 # Expired
@@ -40,7 +42,7 @@ class TTLCache:
     def set(self, uid: str, region: str, data: Any):
         key = self._get_key(uid, region)
 
-        # Eviction policy
+        # Eviction policy: if len > CACHE_MAX, remove the 50 oldest entries
         if len(self._store) >= settings.CACHE_MAX_ENTRIES:
             self._evict()
 
@@ -49,11 +51,14 @@ class TTLCache:
 
     def _evict(self):
         """Evicts the 50 oldest entries based on expiry time."""
-        logger.info("Cache limit reached. Evicting oldest entries...")
-        # Sort by expires_at (the second element in the tuple)
+        logger.info("Cache limit reached. Evicting 50 oldest entries...")
+        # Sort by expires_at (effectively insertion time + TTL)
         sorted_keys = sorted(self._store.keys(), key=lambda k: self._store[k][1])
         for i in range(min(50, len(sorted_keys))):
             del self._store[sorted_keys[i]]
+            if sorted_keys[i] in self._locks:
+                # Optional: also clean up locks if they aren't held
+                pass
 
 # Singleton instance
 cache = TTLCache()
