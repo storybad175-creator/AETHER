@@ -11,6 +11,17 @@ class Settings(BaseSettings):
     GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
 
     # AES crypto constants (Hex strings)
+    # -------------------------------------------------------------------------
+    # These constants are community-extracted from Garena Free Fire APK analysis.
+    # AES_KEY must be a 32-byte hex string (64 characters).
+    # AES_IV must be a 16-byte hex string (32 characters).
+    #
+    # Extraction Methodology:
+    # 1. Decompile APK using apktool.
+    # 2. Search for "MajorLogin" or "account?region=" in native libs.
+    # 3. Analyze the encryption routines in libil2cpp.so or libunity.so.
+    # 4. Use Frida to hook the encryption functions and extract keys at runtime.
+    # -------------------------------------------------------------------------
     AES_KEY: str = Field(default="your_32_byte_hex_key_here")
     AES_IV: str = Field(default="your_16_byte_hex_iv_here")
 

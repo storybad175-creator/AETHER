@@ -7,6 +7,19 @@ from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
 
+def decode_varint_list(data: bytes) -> list[int]:
+    """Decodes a packed repeated varint field."""
+    from core.proto import decode_varint
+    res = []
+    pos = 0
+    while pos < len(data):
+        try:
+            val, pos = decode_varint(data, pos)
+            res.append(val)
+        except Exception:
+            break
+    return res
+
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     Decrypts, decodes, and maps raw Garena response bytes to a PlayerData model.
@@ -14,11 +27,27 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     try:
         # Step 1: AES Decrypt
-        decrypted_bytes = aes_decrypt(raw_encrypted)
+        try:
+            decrypted_bytes = aes_decrypt(raw_encrypted)
+        except Exception as e:
+            logger.error(f"Decryption failed: {e}")
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Decryption failed. Possible AES key rotation.",
+                extra={"possible_key_rotation": True}
+            )
 
         # Step 2: Protobuf Decode (Top level)
         # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
-        raw_msg = decode_response(decrypted_bytes)
+        try:
+            raw_msg = decode_response(decrypted_bytes)
+        except Exception as e:
+            logger.error(f"Protobuf decode failed: {e}")
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Failed to parse decrypted protobuf data.",
+                extra={"possible_key_rotation": True}
+            )
 
         def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
             return data.get(field_id, default)
@@ -40,6 +69,9 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         # 1: Account
         acc_raw = decode_nested(safe_get(raw_msg, 1))
+        created_at_epoch = safe_get(acc_raw, 113)
+        last_login_epoch = safe_get(acc_raw, 114)
+
         account = {
             "uid": to_str(safe_get(acc_raw, 101)),
             "nickname": to_str(safe_get(acc_raw, 102)),
@@ -53,8 +85,10 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "honor_score": safe_get(acc_raw, 110),
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
+            "created_at_epoch": created_at_epoch,
+            "created_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(created_at_epoch)) if created_at_epoch else None,
+            "last_login_epoch": last_login_epoch,
+            "last_login": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(last_login_epoch)) if last_login_epoch else None,
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -158,9 +192,17 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
 
         def to_int_list(data: Any) -> list[int]:
             if isinstance(data, list):
-                return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
+                res = []
+                for x in data:
+                    if isinstance(x, bytes):
+                        res.extend(decode_varint_list(x))
+                    elif isinstance(x, int):
+                        res.append(x)
+                return res
             if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                return decode_varint_list(data)
+            if isinstance(data, int):
+                return [data]
             return []
 
         cosmetics = {
