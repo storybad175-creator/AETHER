@@ -20,7 +20,6 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
             self._session = aiohttp.ClientSession(
                 headers={
                     "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
@@ -36,7 +35,7 @@ class AsyncTransport:
 
     async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with exponential backoff retry logic.
         """
         for attempt in range(1, retry_count + 1):
             try:
@@ -50,41 +49,47 @@ class AsyncTransport:
                     if token:
                         headers["Authorization"] = f"Bearer {token}"
                 except Exception as e:
-                    logger.warning(f"Could not retrieve JWT token: {e}. Attempting without auth.")
+                    logger.warning(f"Could not retrieve JWT: {e}. Attempting without auth.")
 
                 async with self.session.post(url, data=data, headers=headers, timeout=12) as resp:
                     if resp.status == 200:
                         return await resp.read()
 
                     if resp.status == 401:
-                        logger.warning("Received 401 Unauthorized. Refreshing JWT and retrying...")
+                        logger.warning("401 Unauthorized. Triggering token refresh...")
                         jwt_manager.force_refresh()
                         if attempt < retry_count:
+                            await asyncio.sleep(1) # Small pause before retry
                             continue
                         raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        raise FFError(
+                            ErrorCode.PLAYER_NOT_FOUND,
+                            "Player not found. Try: SG, IND, BR, ID."
+                        )
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))
-                        logger.warning(f"Rate limited (429). Retrying after {retry_after}s...")
+                        logger.warning(f"429 Rate Limited. Waiting {retry_after}s...")
                         if attempt < retry_count:
                             await asyncio.sleep(retry_after)
                             continue
-                        raise FFError(ErrorCode.RATE_LIMITED, "Exceeded Garena API rate limits.", extra={"retry_after": retry_after})
+                        raise FFError(
+                            ErrorCode.RATE_LIMITED,
+                            "Exceeded Garena API limits.",
+                            extra={"retry_after": retry_after}
+                        )
 
                     if resp.status >= 500:
-                        logger.error(f"Garena server error ({resp.status}). Attempt {attempt}/{retry_count}")
+                        logger.error(f"Garena 5xx Error ({resp.status}). Attempt {attempt}/{retry_count}")
                         if attempt < retry_count:
                             await self._backoff(attempt)
                             continue
                         raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable.")
 
                     # Handle other non-200 codes
-                    body = await resp.text()
-                    logger.error(f"Unexpected response {resp.status}: {body}")
-                    raise FFError(ErrorCode.SERVICE_UNAVAILABLE, f"Unexpected Garena response: {resp.status}")
+                    raise FFError(ErrorCode.SERVICE_UNAVAILABLE, f"Garena API returned status {resp.status}")
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
                 logger.warning(f"Network error on attempt {attempt}: {e}")
