@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
 
     # AES crypto constants (Hex strings)
+    # Extracted from libil2cpp.so or libunity.so via APK analysis
     AES_KEY: str = Field(default="your_32_byte_hex_key_here")
     AES_IV: str = Field(default="your_16_byte_hex_iv_here")
 

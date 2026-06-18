@@ -1,13 +1,13 @@
 import struct
 import logging
 from typing import Any, Dict, List, Optional, Union
-from config.fields import REQUEST_FIELD_MAP, RESPONSE_FIELD_MAP
 
 logger = logging.getLogger(__name__)
 
 # Try to import compiled proto classes (Strategy A)
 try:
     from proto.compiled import request_pb2, player_pb2
+    # Ensure they have basic functional methods
     HAS_COMPILED = hasattr(request_pb2, "PlayerRequest") and hasattr(request_pb2.PlayerRequest, "SerializeToString")
 except (ImportError, AttributeError):
     HAS_COMPILED = False
@@ -33,6 +33,8 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
     result = 0
     shift = 0
     while True:
+        if pos >= len(data):
+            raise IndexError("Unexpected end of data while decoding varint")
         b = data[pos]
         result |= (b & 0x7F) << shift
         pos += 1
@@ -53,7 +55,7 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursively decodes nested messages for known message-type field IDs.
     """
     result = {}
     pos = 0
@@ -77,8 +79,21 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Identify if this should be treated as a nested message
+            # According to our manifest, IDs 1-9 and 301-304 are sub-messages
+            is_message = (1 <= field_id <= 9) or (301 <= field_id <= 304)
+
+            if is_message:
+                try:
+                    # Attempt to decode as nested
+                    decoded_nested = decode_response_raw(val)
+                    # If it successfully decodes at least one field, use it
+                    if decoded_nested:
+                        val = decoded_nested
+                except Exception:
+                    # Fallback to raw bytes if decoding fails
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -90,7 +105,9 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types
+            logger.warning(f"Skipping unknown wire type {wire_type} for field {field_id}")
+            break
 
     return result
 
