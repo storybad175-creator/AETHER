@@ -20,7 +20,7 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
+            # Shared session with optimized headers
             self._session = aiohttp.ClientSession(
                 headers={
                     "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
@@ -36,7 +36,7 @@ class AsyncTransport:
 
     async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with retry logic and exponential backoff.
         """
         for attempt in range(1, retry_count + 1):
             try:
@@ -47,8 +47,7 @@ class AsyncTransport:
 
                 try:
                     token = await jwt_manager.get_token()
-                    if token:
-                        headers["Authorization"] = f"Bearer {token}"
+                    headers["Authorization"] = f"Bearer {token}"
                 except Exception as e:
                     logger.warning(f"Could not retrieve JWT token: {e}. Attempting without auth.")
 
@@ -61,25 +60,33 @@ class AsyncTransport:
                         jwt_manager.force_refresh()
                         if attempt < retry_count:
                             continue
-                        raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
+                        raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after multiple refresh attempts.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        # Suggest other active regions for 404 errors
+                        raise FFError(
+                            ErrorCode.PLAYER_NOT_FOUND,
+                            "Player UID not found in this region. Player may exist in another region. Try: SG, IND, BR, ID, RU."
+                        )
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))
-                        logger.warning(f"Rate limited (429). Retrying after {retry_after}s...")
+                        logger.warning(f"Rate limited by Garena (429). Retrying after {retry_after}s...")
                         if attempt < retry_count:
                             await asyncio.sleep(retry_after)
                             continue
-                        raise FFError(ErrorCode.RATE_LIMITED, "Exceeded Garena API rate limits.", extra={"retry_after": retry_after})
+                        raise FFError(
+                            ErrorCode.RATE_LIMITED,
+                            "Exceeded Garena API rate limits.",
+                            extra={"retry_after_seconds": retry_after}
+                        )
 
                     if resp.status >= 500:
                         logger.error(f"Garena server error ({resp.status}). Attempt {attempt}/{retry_count}")
                         if attempt < retry_count:
                             await self._backoff(attempt)
                             continue
-                        raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable.")
+                        raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable or overloaded.")
 
                     # Handle other non-200 codes
                     body = await resp.text()
@@ -91,7 +98,7 @@ class AsyncTransport:
                 if attempt < retry_count:
                     await self._backoff(attempt)
                     continue
-                raise FFError(ErrorCode.TIMEOUT, "Connection to Garena timed out.")
+                raise FFError(ErrorCode.TIMEOUT, "Connection to Garena services timed out.")
 
     async def _backoff(self, attempt: int):
         """Exponential backoff: 1, 3, 7 seconds."""
