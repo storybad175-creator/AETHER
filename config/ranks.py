@@ -18,6 +18,8 @@ RANK_MAP: dict[int, str] = {
     501: "Diamond I", 502: "Diamond II", 503: "Diamond III", 504: "Diamond IV",
     # Heroic
     601: "Heroic",
+    # Master
+    602: "Master",
     # Grandmaster
     701: "Grandmaster",
 }

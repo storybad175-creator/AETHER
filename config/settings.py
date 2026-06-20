@@ -7,12 +7,12 @@ class Settings(BaseSettings):
     Loaded from environment variables or .env file.
     """
     # Garena guest credentials
-    GARENA_GUEST_UID: str = Field(default="your_guest_uid_here")
-    GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
+    GARENA_GUEST_UID: str = Field(default="your_guest_uid_here", alias="GARENA_GUEST_UID")
+    GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here", alias="GARENA_GUEST_TOKEN")
 
     # AES crypto constants (Hex strings)
-    AES_KEY: str = Field(default="your_32_byte_hex_key_here")
-    AES_IV: str = Field(default="your_16_byte_hex_iv_here")
+    AES_KEY: str = Field(default="your_32_byte_hex_key_here", alias="AES_KEY")
+    AES_IV: str = Field(default="your_16_byte_hex_iv_here", alias="AES_IV")
 
     # Cache settings
     CACHE_TTL_SECONDS: int = Field(default=300)
