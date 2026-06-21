@@ -3,7 +3,7 @@ import time
 from fastapi import APIRouter, Query
 from typing import List, Optional
 from core.fetcher import fetch_player
-from api.schemas import PlayerResponse
+from api.schemas import PlayerResponse, ResponseMetadata, ErrorDetail
 from config.regions import REGION_MAP
 from config.settings import settings
 
@@ -23,9 +23,42 @@ async def get_players_batch(
     region: str = Query(..., description="Region code")
 ):
     """Fetches multiple players concurrently (max 10)."""
-    uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
+    uid_list = list(dict.fromkeys([uid.strip() for uid in uids.split(",") if uid.strip()]))[:10]
+
     tasks = [fetch_player(uid, region) for uid in uid_list]
-    return await asyncio.gather(*tasks)
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    final_responses = []
+    for i, res in enumerate(results):
+        if isinstance(res, Exception):
+            uid = uid_list[i]
+            error_code = "INTERNAL_ERROR"
+            message = str(res)
+            if hasattr(res, "code"):
+                error_code = res.code
+            if hasattr(res, "message"):
+                message = res.message
+
+            final_responses.append(PlayerResponse(
+                metadata=ResponseMetadata(
+                    request_uid=uid,
+                    request_region=region,
+                    fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    response_time_ms=0,
+                    api_version=settings.OB_VERSION,
+                    cache_hit=False
+                ),
+                data=None,
+                error=ErrorDetail(
+                    code=error_code,
+                    message=message,
+                    retryable=False
+                )
+            ))
+        else:
+            final_responses.append(res)
+
+    return final_responses
 
 @router.get("/health")
 async def health_check():
