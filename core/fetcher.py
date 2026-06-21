@@ -29,7 +29,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
         # This will be caught by the outer try-except if not handled
         raise
 
-    # 2. Cache Check
+    # 2. Cache Check (Fast path)
     cached_data = cache.get(uid, region)
     if cached_data:
         duration = int((time.monotonic() - start_time) * 1000)
@@ -45,7 +45,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             data=cached_data
         )
 
-    # 3. Lock per UID/Region to prevent stampede
+    # 3. Lock per UID/Region to prevent cache stampede
     lock = await cache.get_lock(uid, region)
     async with lock:
         # Check again in case another coroutine filled it while we waited

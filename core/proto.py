@@ -8,10 +8,38 @@ logger = logging.getLogger(__name__)
 # Try to import compiled proto classes (Strategy A)
 try:
     from proto.compiled import request_pb2, player_pb2
+    # Check if they are the real deal or just our functional stubs
     HAS_COMPILED = hasattr(request_pb2, "PlayerRequest") and hasattr(request_pb2.PlayerRequest, "SerializeToString")
 except (ImportError, AttributeError):
     HAS_COMPILED = False
     logger.info("Protoc compiled modules not found. Using raw Strategy B parser.")
+
+def message_to_dict(obj) -> Dict[int, Any]:
+    """
+    Converts a Strategy A (compiled) Protobuf object into a field ID-keyed dictionary
+    to maintain a unified interface for the decoder.
+    """
+    result = {}
+    # If it's one of our stubs, it might not have ListFields
+    if not hasattr(obj, "ListFields"):
+        return {}
+
+    for field, value in obj.ListFields():
+        # Handle nested messages recursively
+        if hasattr(value, "ListFields"):
+            result[field.number] = message_to_dict(value)
+        elif isinstance(value, list):
+            # Handle repeated fields
+            res_list = []
+            for item in value:
+                if hasattr(item, "ListFields"):
+                    res_list.append(message_to_dict(item))
+                else:
+                    res_list.append(item)
+            result[field.number] = res_list
+        else:
+            result[field.number] = value
+    return result
 
 # --- Strategy B: Raw Protobuf Parser ---
 
@@ -54,6 +82,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
     Supports nested messages by returning a Dict[int, Any].
+    Recursive for identified message field IDs (1-9, 301-304).
     """
     result = {}
     pos = 0
@@ -77,8 +106,13 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Recursive decoding for identified nested message field IDs
+            if field_id in range(1, 10) or field_id in range(301, 305):
+                try:
+                    val = decode_response_raw(val)
+                except Exception:
+                    pass # Keep as raw bytes if recursive decode fails
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -112,4 +146,7 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    # We prioritize Strategy B as it is more robust for blackbox field mapping.
+    # Strategy A (compiled) is useful if we have a full .proto, but here we
+    # mostly deal with unknown or evolving field IDs.
     return decode_response_raw(data)
