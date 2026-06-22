@@ -41,6 +41,15 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
     return result, pos
 
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed repeated varint field."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result
+
 def encode_request_raw(uid: str, region: str, version: str) -> bytes:
     """Encodes a request using raw binary Strategy B."""
     def pack_string(field_id: int, value: str) -> bytes:
@@ -50,13 +59,17 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
 
-def decode_response_raw(data: bytes) -> Dict[int, Any]:
+def decode_response_raw(data: bytes, is_nested: bool = False) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Supports recursive decoding for known message field IDs.
     """
     result = {}
     pos = 0
+
+    # Known field IDs that should be treated as nested messages
+    MESSAGE_FIELD_IDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 301, 302, 303, 304}
+
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
@@ -77,8 +90,14 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            if field_id in MESSAGE_FIELD_IDS:
+                try:
+                    # Recursively decode nested messages
+                    val = decode_response_raw(val, is_nested=True)
+                except Exception:
+                    # Fallback to raw bytes if decoding fails
+                    pass
+
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -90,8 +109,19 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types
+            logger.debug(f"Skipping unknown wire type {wire_type} for field {field_id}")
 
+    return result
+
+def message_to_dict(message: Any) -> Dict[int, Any]:
+    """
+    Converts a Strategy A (compiled) message to a field ID-keyed dictionary
+    to maintain a unified interface for the decoder.
+    """
+    result = {}
+    for field, value in message.ListFields():
+        result[field.number] = value
     return result
 
 # --- Public API ---

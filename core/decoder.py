@@ -2,10 +2,12 @@ import time
 import logging
 from typing import Any, Dict, Optional, Union
 from core.crypto import aes_decrypt
-from core.proto import decode_response
+from core.proto import decode_response, decode_varint_list
 from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
+
+logger = logging.getLogger(__name__)
 
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
@@ -14,19 +16,32 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     try:
         # Step 1: AES Decrypt
-        decrypted_bytes = aes_decrypt(raw_encrypted)
+        try:
+            decrypted_bytes = aes_decrypt(raw_encrypted)
+        except Exception as e:
+            logger.error(f"AES decryption failed: {e}")
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Decryption failed. Check AES_KEY and AES_IV in .env.",
+                extra={"possible_key_rotation": True}
+            )
 
         # Step 2: Protobuf Decode (Top level)
         # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
-        raw_msg = decode_response(decrypted_bytes)
+        try:
+            raw_msg = decode_response(decrypted_bytes)
+        except Exception as e:
+            logger.error(f"Protobuf decoding failed: {e}")
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Protobuf decoding failed. Possible AES key rotation.",
+                extra={"possible_key_rotation": True}
+            )
 
         def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
+            if not isinstance(data, dict):
+                return default
             return data.get(field_id, default)
-
-        def decode_nested(data: Any) -> Dict[int, Any]:
-            if isinstance(data, bytes):
-                return decode_response(data)
-            return {}
 
         def to_str(data: Any) -> Optional[str]:
             if isinstance(data, bytes):
@@ -36,10 +51,21 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                     return None
             return str(data) if data is not None else None
 
+        def format_iso8601(epoch: Optional[int]) -> Optional[str]:
+            if epoch is None or epoch == 0:
+                return None
+            try:
+                return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
+            except:
+                return None
+
         # --- Sub-message Decoders ---
 
         # 1: Account
-        acc_raw = decode_nested(safe_get(raw_msg, 1))
+        acc_raw = safe_get(raw_msg, 1, {})
+        created_at_epoch = safe_get(acc_raw, 113)
+        last_login_epoch = safe_get(acc_raw, 114)
+
         account = {
             "uid": to_str(safe_get(acc_raw, 101)),
             "nickname": to_str(safe_get(acc_raw, 102)),
@@ -53,13 +79,15 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "honor_score": safe_get(acc_raw, 110),
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
+            "created_at_epoch": created_at_epoch,
+            "created_at": format_iso8601(created_at_epoch),
+            "last_login_epoch": last_login_epoch,
+            "last_login": format_iso8601(last_login_epoch),
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
         # 2: Rank
-        rank_raw = decode_nested(safe_get(raw_msg, 2))
+        rank_raw = safe_get(raw_msg, 2, {})
         rank = {
             "battle_royale": {
                 "rank_name": get_rank_name(safe_get(rank_raw, 201)),
@@ -78,15 +106,21 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         }
 
         # 3: Stats
-        stats_raw = decode_nested(safe_get(raw_msg, 3))
+        stats_raw = safe_get(raw_msg, 3, {})
 
-        def parse_stat_line(data_bytes: bytes) -> Dict[str, Any]:
-            d = decode_response(data_bytes)
-            m = safe_get(d, 401, 0)
-            w = safe_get(d, 402, 0)
-            k = safe_get(d, 403, 0)
-            de = safe_get(d, 404, 0)
-            hs = safe_get(d, 405, 0)
+        def parse_stat_line(data: Any) -> Dict[str, Any]:
+            if not isinstance(data, dict):
+                return {
+                    "matches": 0, "wins": 0, "win_rate": "0.00%", "kills": 0,
+                    "deaths": 0, "kd_ratio": 0.0, "headshots": 0, "headshot_rate": "0.00%",
+                    "avg_damage_per_match": 0.0, "booyahs": 0
+                }
+
+            m = safe_get(data, 401, 0)
+            w = safe_get(data, 402, 0)
+            k = safe_get(data, 403, 0)
+            de = safe_get(data, 404, 0)
+            hs = safe_get(data, 405, 0)
 
             return {
                 "matches": m,
@@ -97,33 +131,37 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                 "kd_ratio": round(k / max(de, 1), 2),
                 "headshots": hs,
                 "headshot_rate": f"{(hs / max(k, 1) * 100):.2f}%",
-                "avg_damage_per_match": round(safe_get(d, 406, 0.0), 2),
+                "avg_damage_per_match": round(safe_get(data, 406, 0.0), 2),
                 "booyahs": w
             }
 
         stats = {
             "battle_royale": {
-                "solo": parse_stat_line(safe_get(stats_raw, 301, b"")),
-                "duo": parse_stat_line(safe_get(stats_raw, 302, b"")),
-                "squad": parse_stat_line(safe_get(stats_raw, 303, b""))
+                "solo": parse_stat_line(safe_get(stats_raw, 301)),
+                "duo": parse_stat_line(safe_get(stats_raw, 302)),
+                "squad": parse_stat_line(safe_get(stats_raw, 303))
             },
             "clash_squad": {
                 "ranked": {
-                    "matches": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 401, 0),
-                    "wins": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 402, 0),
-                    "win_rate": "0.00%", # Computed by Pydantic or manually if needed
-                    "kills": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 403, 0),
+                    "matches": safe_get(safe_get(stats_raw, 304, {}), 401, 0),
+                    "wins": safe_get(safe_get(stats_raw, 304, {}), 402, 0),
+                    "win_rate": "0.00%",
+                    "kills": safe_get(safe_get(stats_raw, 304, {}), 403, 0),
                     "kd_ratio": 0.0
                 }
             }
         }
         # Correct CS ranked win rate and KD
         cs_r = stats["clash_squad"]["ranked"]
-        cs_r["win_rate"] = f"{(cs_r['wins'] / max(cs_r['matches'], 1) * 100):.2f}%"
-        cs_r["kd_ratio"] = round(cs_r["kills"] / max(cs_r["matches"] - cs_r["wins"], 1), 2)
+        matches = cs_r['matches']
+        wins = cs_r['wins']
+        kills = cs_r['kills']
+        cs_r["win_rate"] = f"{(wins / max(matches, 1) * 100):.2f}%"
+        # In CS, KD is often kills / matches or kills / deaths (matches-wins)
+        cs_r["kd_ratio"] = round(kills / max(matches - wins, 1), 2)
 
         # 4: Social
-        social_raw = decode_nested(safe_get(raw_msg, 4))
+        social_raw = safe_get(raw_msg, 4, {})
         guild_id = to_str(safe_get(social_raw, 501))
         social = {
             "guild": {
@@ -142,7 +180,7 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         }
 
         # 5: Pet
-        pet_raw = decode_nested(safe_get(raw_msg, 5))
+        pet_raw = safe_get(raw_msg, 5, {})
         pet_name = to_str(safe_get(pet_raw, 601))
         pet = {
             "name": pet_name,
@@ -154,13 +192,13 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         } if pet_name else None
 
         # 6: Cosmetics
-        cosm_raw = decode_nested(safe_get(raw_msg, 6))
+        cosm_raw = safe_get(raw_msg, 6, {})
 
-        def to_int_list(data: Any) -> list[int]:
-            if isinstance(data, list):
-                return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
+        def parse_cosmetic_list(data: Any) -> list[int]:
             if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                return decode_varint_list(data)
+            if isinstance(data, list):
+                return [int(x) if not isinstance(x, dict) else 0 for x in data]
             return []
 
         cosmetics = {
@@ -168,12 +206,12 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "banner_id": safe_get(cosm_raw, 702),
             "pin_id": safe_get(cosm_raw, 703),
             "character_id": safe_get(cosm_raw, 704),
-            "equipped_outfit_ids": to_int_list(safe_get(cosm_raw, 705, [])),
-            "equipped_weapon_skin_ids": to_int_list(safe_get(cosm_raw, 706, []))
+            "equipped_outfit_ids": parse_cosmetic_list(safe_get(cosm_raw, 705, b"")),
+            "equipped_weapon_skin_ids": parse_cosmetic_list(safe_get(cosm_raw, 706, b""))
         }
 
         # 7: Pass
-        pass_raw = decode_nested(safe_get(raw_msg, 7))
+        pass_raw = safe_get(raw_msg, 7, {})
         pass_info = {
             "booyah_pass_level": safe_get(pass_raw, 801),
             "fire_pass_status": to_str(safe_get(pass_raw, 802)) or "Basic",
@@ -181,7 +219,7 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         }
 
         # 8: Credit
-        cred_raw = decode_nested(safe_get(raw_msg, 8))
+        cred_raw = safe_get(raw_msg, 8, {})
         credit = {
             "score": safe_get(cred_raw, 901),
             "reward_claimed": bool(safe_get(cred_raw, 902)),
@@ -189,7 +227,7 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         }
 
         # 9: Ban
-        ban_raw = decode_nested(safe_get(raw_msg, 9))
+        ban_raw = safe_get(raw_msg, 9, {})
         ban = {
             "is_banned": bool(safe_get(ban_raw, 1001)),
             "ban_period": to_str(safe_get(ban_raw, 1002)),
@@ -208,6 +246,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             ban=ban
         )
 
+    except FFError:
+        raise
     except Exception as e:
         logger.exception("Decoding error")
         raise FFError(
