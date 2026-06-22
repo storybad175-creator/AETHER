@@ -10,16 +10,23 @@ from core.transport import transport
 # Disable logging for CLI unless requested
 logging.basicConfig(level=logging.ERROR)
 
+def colorize(text, color_code):
+    """Simple ANSI color wrapper."""
+    if not sys.stdout.isatty():
+        return text
+    return f"\033[{color_code}m{text}\033[0m"
+
 async def run_batch(file_path: str, region: str):
     """Processes a file containing UIDs and prints results as JSONL."""
     try:
         with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+            # Deduplicate UIDs
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
 
         for uid in uids:
             try:
                 result = await fetch_player(uid, region)
-                print(result.model_dump_json())
+                print(result.model_dump_json(by_alias=True))
             except Exception as e:
                 print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
     finally:
@@ -33,6 +40,7 @@ async def main():
     parser.add_argument("--regions", action="store_true", help="List supported regions")
     parser.add_argument("--health", action="store_true", help="Check API health")
     parser.add_argument("--format", choices=["pretty", "compact"], default="pretty", help="Output format")
+    parser.add_argument("--no-color", action="store_true", help="Disable colorized output")
 
     args = parser.parse_args()
 
@@ -43,11 +51,12 @@ async def main():
     if args.health:
         # Mock health check for CLI
         print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
+        await transport.close()
         return
 
     if args.batch:
         if not args.region:
-            print("Error: --region is required for batch mode", file=sys.stderr)
+            print(colorize("Error: --region is required for batch mode", "31"), file=sys.stderr)
             sys.exit(1)
         await run_batch(args.batch, args.region)
         return
@@ -56,9 +65,18 @@ async def main():
         try:
             result = await fetch_player(args.uid, args.region)
             indent = 2 if args.format == "pretty" else None
-            print(result.model_dump_json(indent=indent))
+
+            output = result.model_dump_json(indent=indent, by_alias=True)
+
+            if not args.no_color and sys.stdout.isatty():
+                # Simple colorization for success
+                print(colorize(output, "32"))
+            else:
+                print(output)
+
         except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
+            err_msg = colorize(f"Error: {e}", "31") if not args.no_color else f"Error: {e}"
+            print(err_msg, file=sys.stderr)
             sys.exit(1)
         finally:
             await transport.close()
