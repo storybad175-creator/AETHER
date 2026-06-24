@@ -163,7 +163,16 @@ class PlayerData(BaseModel):
     credit: CreditInfo
     ban: BanInfo
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            "example": {
+                "account": {"uid": "4899748638", "nickname": "Ƭɴɪᴛᴀᴄʜɪ", "level": 60},
+                "rank": {"battle_royale": {"rank_name": "Platinum IV"}},
+                "pass": {"booyah_pass_level": 50}
+            }
+        }
+    )
 
 class PlayerResponse(BaseModel):
     metadata: ResponseMetadata

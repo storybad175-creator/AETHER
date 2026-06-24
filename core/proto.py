@@ -53,7 +53,7 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursively decodes identified nested messages for field IDs 1-9 and 301-304.
     """
     result = {}
     pos = 0
@@ -61,32 +61,36 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
         try:
             tag, pos = decode_varint(data, pos)
         except IndexError:
-            break # Reached end of data
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
 
-        if wire_type == 0: # Varint
+        if wire_type == 0:  # Varint
             val, pos = decode_varint(data, pos)
             result[field_id] = val
-        elif wire_type == 1: # 64-bit
+        elif wire_type == 1:  # 64-bit
             result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
-        elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
+        elif wire_type == 2:  # Length-delimited
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Recursively decode nested messages for specified field IDs
+            if 1 <= field_id <= 9 or 301 <= field_id <= 304:
+                try:
+                    val = decode_response_raw(val)
+                except Exception:
+                    pass  # Keep as bytes if it's not actually a nested message
+
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
             else:
                 result[field_id] = val
-        elif wire_type == 5: # 32-bit
+        elif wire_type == 5:  # 32-bit
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:

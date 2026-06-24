@@ -31,6 +31,7 @@ class JWTManager:
     async def refresh(self):
         """
         Performs the MajorLogin request to obtain a new JWT.
+        Uses a 60-second proactive refresh window to ensure continuous valid sessions.
         """
         from core.transport import transport # Local import to avoid circular dependency
 
