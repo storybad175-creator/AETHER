@@ -36,13 +36,16 @@ class AsyncTransport:
 
     async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with a robust retry policy (4 attempts, exponential backoff).
         """
         for attempt in range(1, retry_count + 1):
             try:
                 headers = {
                     "Content-Type": "application/x-protobuf",
-                    "X-Garena-OB": settings.OB_VERSION
+                    "X-Garena-OB": settings.OB_VERSION,
+                    "Accept": "application/x-protobuf",
+                    "X-Unity-Version": "2022.3.12f1",
+                    "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)"
                 }
 
                 try:
@@ -61,10 +64,13 @@ class AsyncTransport:
                         jwt_manager.force_refresh()
                         if attempt < retry_count:
                             continue
-                        raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
+                        raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after maximum refresh attempts.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        raise FFError(
+                            ErrorCode.PLAYER_NOT_FOUND,
+                            "Player UID not found in this region. Player may exist in another region. Try: SG, IND, BR, ID."
+                        )
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))
@@ -72,7 +78,11 @@ class AsyncTransport:
                         if attempt < retry_count:
                             await asyncio.sleep(retry_after)
                             continue
-                        raise FFError(ErrorCode.RATE_LIMITED, "Exceeded Garena API rate limits.", extra={"retry_after": retry_after})
+                        raise FFError(
+                            ErrorCode.RATE_LIMITED,
+                            "Exceeded Garena API rate limits.",
+                            extra={"retry_after_seconds": retry_after}
+                        )
 
                     if resp.status >= 500:
                         logger.error(f"Garena server error ({resp.status}). Attempt {attempt}/{retry_count}")
@@ -82,7 +92,10 @@ class AsyncTransport:
                         raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable.")
 
                     # Handle other non-200 codes
-                    body = await resp.text()
+                    try:
+                        body = await resp.text()
+                    except Exception:
+                        body = "Could not read response body"
                     logger.error(f"Unexpected response {resp.status}: {body}")
                     raise FFError(ErrorCode.SERVICE_UNAVAILABLE, f"Unexpected Garena response: {resp.status}")
 

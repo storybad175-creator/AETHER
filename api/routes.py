@@ -23,9 +23,41 @@ async def get_players_batch(
     region: str = Query(..., description="Region code")
 ):
     """Fetches multiple players concurrently (max 10)."""
-    uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
+    # Deduplicate and limit to 10 UIDs
+    uid_list = list(dict.fromkeys([uid.strip() for uid in uids.split(",") if uid.strip()]))[:10]
+
     tasks = [fetch_player(uid, region) for uid in uid_list]
-    return await asyncio.gather(*tasks)
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    final_responses = []
+    for i, res in enumerate(results):
+        if isinstance(res, Exception):
+            # Wrap individual failures into PlayerResponse objects with error details
+            from api.errors import FFError, ErrorCode
+            from api.schemas import ResponseMetadata, ErrorDetail
+
+            uid = uid_list[i]
+            if isinstance(res, FFError):
+                error_detail = ErrorDetail(code=res.code, message=res.message, retryable=res.retryable, extra=res.extra)
+            else:
+                error_detail = ErrorDetail(code=ErrorCode.SERVICE_UNAVAILABLE, message=str(res), retryable=False)
+
+            final_responses.append(PlayerResponse(
+                metadata=ResponseMetadata(
+                    request_uid=uid,
+                    request_region=region.upper(),
+                    fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    response_time_ms=0,
+                    api_version=settings.OB_VERSION,
+                    cache_hit=False
+                ),
+                data=None,
+                error=error_detail
+            ))
+        else:
+            final_responses.append(res)
+
+    return final_responses
 
 @router.get("/health")
 async def health_check():

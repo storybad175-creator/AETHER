@@ -40,7 +40,7 @@ class TTLCache:
     def set(self, uid: str, region: str, data: Any):
         key = self._get_key(uid, region)
 
-        # Eviction policy
+        # Eviction policy: If at or over limit, evict the 50 oldest entries
         if len(self._store) >= settings.CACHE_MAX_ENTRIES:
             self._evict()
 
