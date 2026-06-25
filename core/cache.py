@@ -12,7 +12,7 @@ class TTLCache:
     Prevents cache stampedes by using a lock per key.
     """
     def __init__(self):
-        self._store: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._store: Dict[Tuple[str, str], Tuple[Any, float]] = {}
         self._locks: Dict[Tuple[str, str], asyncio.Lock] = {}
         self._master_lock = asyncio.Lock()
 
@@ -26,7 +26,8 @@ class TTLCache:
                 self._locks[key] = asyncio.Lock()
             return self._locks[key]
 
-    def get(self, uid: str, region: str) -> Optional[Dict[str, Any]]:
+    def get(self, uid: str, region: str) -> Optional[Any]:
+        """Returns cached data if not expired, else None."""
         key = self._get_key(uid, region)
         if key in self._store:
             data, expires_at = self._store[key]
@@ -38,9 +39,9 @@ class TTLCache:
         return None
 
     def set(self, uid: str, region: str, data: Any):
+        """Stores data in cache with TTL and handles eviction if full."""
         key = self._get_key(uid, region)
 
-        # Eviction policy
         if len(self._store) >= settings.CACHE_MAX_ENTRIES:
             self._evict()
 
@@ -48,9 +49,9 @@ class TTLCache:
         self._store[key] = (data, expires_at)
 
     def _evict(self):
-        """Evicts the 50 oldest entries based on expiry time."""
-        logger.info("Cache limit reached. Evicting oldest entries...")
-        # Sort by expires_at (the second element in the tuple)
+        """Evicts the 50 oldest entries based on expiry time (LRU-ish)."""
+        logger.info("Cache limit reached. Evicting 50 oldest entries.")
+        # Sort by expires_at (the second element in the stored tuple)
         sorted_keys = sorted(self._store.keys(), key=lambda k: self._store[k][1])
         for i in range(min(50, len(sorted_keys))):
             del self._store[sorted_keys[i]]
