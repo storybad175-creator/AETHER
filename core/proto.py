@@ -8,6 +8,7 @@ logger = logging.getLogger(__name__)
 # Try to import compiled proto classes (Strategy A)
 try:
     from proto.compiled import request_pb2, player_pb2
+    # Check if they are real compiled classes or just our stubs
     HAS_COMPILED = hasattr(request_pb2, "PlayerRequest") and hasattr(request_pb2.PlayerRequest, "SerializeToString")
 except (ImportError, AttributeError):
     HAS_COMPILED = False
@@ -53,15 +54,15 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
     Decodes a response using raw binary Strategy B.
-    Supports nested messages by returning a Dict[int, Any].
+    Recursively decodes nested messages for known message-type field IDs.
     """
     result = {}
     pos = 0
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
-        except IndexError:
-            break # Reached end of data
+        except (IndexError, ValueError):
+            break
 
         field_id = tag >> 3
         wire_type = tag & 0x07
@@ -77,10 +78,19 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
+            # Heuristic for nested message: if field_id is in known categories
+            # or if it's a known repeated varint/submessage field.
+            # Root categories are 1-9. Sub-categories are 301-304.
+            if field_id in range(1, 10) or field_id in range(301, 305):
+                try:
+                    # Attempt recursive decode
+                    nested = decode_response_raw(val)
+                    if nested:
+                        val = nested
+                except:
+                    pass # Keep as raw bytes if decoding fails
+
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -90,7 +100,9 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Skip unknown wire types if possible, but protobuf wire format
+            # doesn't easily allow skipping without knowing the length for some types.
+            break
 
     return result
 
@@ -112,4 +124,15 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    # We always use Strategy B as the primary decoder because it handles
+    # unknown/dynamic fields better without a strict schema.
     return decode_response_raw(data)
+
+def message_to_dict(message) -> Dict[int, Any]:
+    """Helper to convert a compiled Protobuf message to a field-id keyed dict."""
+    # Not used by default as we use Strategy B, but useful for Strategy A interoperability.
+    result = {}
+    for descriptor in message.DESCRIPTOR.fields:
+        value = getattr(message, descriptor.name)
+        result[descriptor.number] = value
+    return result

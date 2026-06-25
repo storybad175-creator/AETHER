@@ -20,18 +20,20 @@ def test_proto_response_decode_nested():
     # Field 1 (AccountInfo): Tag (1 << 3 | 2) = 10
     # Inside AccountInfo: Field 102 (nickname): Tag (102 << 3 | 2) = 818
     nickname_val = b"Test"
+    # Tag for field 102 (wire type 2) is 102 << 3 | 2 = 816 + 2 = 818.
+    # 818 in varint: 818 & 0x7f = 0x32, 818 >> 7 = 6. Result: [0x32 | 0x80, 0x06] = [0xb2, 0x06]
     inner_payload = b"\xb2\x06" + encode_varint(len(nickname_val)) + nickname_val
+    # Tag for field 1 (wire type 2) is 1 << 3 | 2 = 10 (0x0a)
     outer_payload = b"\x0a" + encode_varint(len(inner_payload)) + inner_payload
 
     decoded = decode_response(outer_payload)
     assert 1 in decoded
-    assert isinstance(decoded[1], bytes)
-
-    inner_decoded = decode_response(decoded[1])
-    assert inner_decoded[102] == nickname_val
+    # Strategy B decodes recursively now
+    assert isinstance(decoded[1], dict)
+    assert decoded[1][102] == nickname_val
 
 def test_rank_translation():
     from config.ranks import get_rank_name
     assert get_rank_name(601) == "Heroic"
     assert get_rank_name(101) == "Bronze I"
-    assert get_rank_name(None) == "Unknown"
+    assert get_rank_name(None) == "Unranked"

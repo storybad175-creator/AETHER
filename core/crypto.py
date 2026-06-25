@@ -6,26 +6,35 @@ from config.settings import settings
 class AESCipher:
     """
     AES-CBC encryption and decryption using PKCS7 padding.
-    Key and IV are sourced from the application settings.
+    Key and IV are sourced from the application settings with lazy initialization.
     """
     def __init__(self):
-        try:
-            self.key = binascii.unhexlify(settings.AES_KEY)
-            self.iv = binascii.unhexlify(settings.AES_IV)
-        except binascii.Error:
-            # Fallback for testing or if keys are not hex
-            self.key = settings.AES_KEY.encode('utf-8').ljust(32, b'\0')[:32]
-            self.iv = settings.AES_IV.encode('utf-8').ljust(16, b'\0')[:16]
+        self._key = None
+        self._iv = None
+
+    def _ensure_initialized(self):
+        if self._key is None:
+            try:
+                # Key and IV are expected to be hex strings in settings
+                self._key = binascii.unhexlify(settings.AES_KEY)
+                self._iv = binascii.unhexlify(settings.AES_IV)
+            except (binascii.Error, ValueError):
+                # Fallback for testing or if keys are not valid hex
+                self._key = settings.AES_KEY.encode('utf-8').ljust(32, b'\0')[:32]
+                self._iv = settings.AES_IV.encode('utf-8').ljust(16, b'\0')[:16]
 
     def encrypt(self, raw: bytes) -> bytes:
         """Encrypts raw bytes using AES-CBC with PKCS7 padding."""
-        cipher = AES.new(self.key, AES.MODE_CBC, self.iv)
+        self._ensure_initialized()
+        cipher = AES.new(self._key, AES.MODE_CBC, self._iv)
         return cipher.encrypt(pad(raw, AES.block_size))
 
     def decrypt(self, enc: bytes) -> bytes:
         """Decrypts encrypted bytes using AES-CBC and removes PKCS7 padding."""
-        cipher = AES.new(self.key, AES.MODE_CBC, self.iv)
-        return unpad(cipher.decrypt(enc), AES.block_size)
+        self._ensure_initialized()
+        cipher = AES.new(self._key, AES.MODE_CBC, self._iv)
+        decrypted = cipher.decrypt(enc)
+        return unpad(decrypted, AES.block_size)
 
 # Singleton instance
 cipher = AESCipher()
