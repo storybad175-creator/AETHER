@@ -8,8 +8,8 @@ logger = logging.getLogger(__name__)
 
 class TTLCache:
     """
-    In-memory TTL cache with LRU-ish eviction and concurrency locks.
-    Prevents cache stampedes by using a lock per key.
+    In-memory TTL cache with LRU eviction and concurrency locks.
+    Keyed by (uid, region).
     """
     def __init__(self):
         self._store: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -33,14 +33,12 @@ class TTLCache:
             if time.time() < expires_at:
                 return data
             else:
-                # Expired
                 del self._store[key]
         return None
 
     def set(self, uid: str, region: str, data: Any):
         key = self._get_key(uid, region)
 
-        # Eviction policy
         if len(self._store) >= settings.CACHE_MAX_ENTRIES:
             self._evict()
 
@@ -48,10 +46,11 @@ class TTLCache:
         self._store[key] = (data, expires_at)
 
     def _evict(self):
-        """Evicts the 50 oldest entries based on expiry time."""
-        logger.info("Cache limit reached. Evicting oldest entries...")
-        # Sort by expires_at (the second element in the tuple)
+        """Evicts the 50 oldest entries based on insertion time (approximated by expiry)."""
+        logger.info(f"Cache full ({len(self._store)}). Evicting 50 oldest entries...")
+        # Since TTL is constant for all, sorting by expires_at is sorting by insertion time
         sorted_keys = sorted(self._store.keys(), key=lambda k: self._store[k][1])
+        # Only evict if there is actually something to evict
         for i in range(min(50, len(sorted_keys))):
             del self._store[sorted_keys[i]]
 

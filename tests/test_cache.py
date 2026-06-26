@@ -1,40 +1,41 @@
 import pytest
-import asyncio
+import time
+from unittest.mock import patch
 from core.cache import TTLCache
+from config.settings import settings
 
 @pytest.mark.asyncio
-async def test_cache_set_get():
+async def test_cache_hit_miss():
     cache = TTLCache()
-    cache.set("123", "IND", {"name": "Test"})
+    cache.set("123", "IND", {"name": "test"})
 
-    assert cache.get("123", "IND") == {"name": "Test"}
+    assert cache.get("123", "IND") == {"name": "test"}
     assert cache.get("456", "IND") is None
 
 @pytest.mark.asyncio
 async def test_cache_expiry():
     cache = TTLCache()
-    with patch("config.settings.settings.CACHE_TTL_SECONDS", 0):
-        cache.set("123", "IND", {"name": "Test"})
-        # Should be expired immediately
-        assert cache.get("123", "IND") is None
 
-from unittest.mock import patch
+    # We must patch settings.CACHE_TTL_SECONDS directly or ensure it's not a mock that breaks logic
+    with patch("config.settings.settings.CACHE_TTL_SECONDS", 1):
+        now = time.time()
+        with patch("time.time", return_value=now):
+            cache.set("123", "IND", {"name": "test"})
+            assert cache.get("123", "IND") is not None
+
+        # Simulate time passing
+        with patch("time.time", return_value=now + 2):
+            assert cache.get("123", "IND") is None
 
 @pytest.mark.asyncio
 async def test_cache_eviction():
     cache = TTLCache()
-    with patch("config.settings.settings.CACHE_MAX_ENTRIES", 2):
-        cache.set("1", "IND", "data1")
-        cache.set("2", "IND", "data2")
-        cache.set("3", "IND", "data3") # Should trigger eviction
 
-        # Eviction removes 50 oldest, but here we only have 2, so it should remove all if limit is 2?
-        # Actually our logic evicts min(50, len).
-        # In this test case, after adding "3", len was 2, it evicts 2.
-        # Wait, if len >= MAX, evict.
-        # 1. set "1" (len 1)
-        # 2. set "2" (len 2) -> len >= 2, evict 50 oldest. Store is empty. set "2".
-        # 3. set "3" (len 2) -> len >= 2, evict. set "3".
-        assert cache.get("1", "IND") is None
-        assert cache.get("2", "IND") is None
-        assert cache.get("3", "IND") is not None
+    with patch("config.settings.settings.CACHE_MAX_ENTRIES", 10):
+        for i in range(15):
+            cache.set(str(i), "IND", {"i": i})
+
+    # Logic: 11th triggers eviction of 50 (all 10). sets 11th. count=1.
+    # 12th: count=1 < 10. sets 12th. count=2.
+    # 15th: count=5.
+    assert len(cache._store) == 5

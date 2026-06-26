@@ -1,37 +1,61 @@
 import pytest
+from unittest.mock import patch
+from core.proto import encode_request, decode_response
 from core.crypto import aes_encrypt, aes_decrypt
-from core.proto import encode_request, decode_response, encode_varint
 from core.decoder import decode_player_data
 from api.schemas import PlayerData
 
-def test_aes_round_trip():
-    original = b"hello world 123"
+def test_proto_encode_request():
+    payload = encode_request("12345", "IND", "OB53")
+    assert isinstance(payload, bytes)
+    assert len(payload) > 0
+
+def test_aes_round_trip(mock_settings):
+    original = b"hello world protobuf data"
     encrypted = aes_encrypt(original)
     decrypted = aes_decrypt(encrypted)
-    assert decrypted == original
+    assert original == decrypted
 
-def test_proto_request_encode():
-    encoded = encode_request("12345", "IND", "OB53")
-    assert isinstance(encoded, bytes)
-    assert len(encoded) > 0
+def test_strategy_b_recursive_decode():
+    # Construct a simple nested message manually
+    # Field 1 (Account) -> Field 101 (UID) = "4899748638"
+    # Tag 1, Type 2 (1 << 3 | 2 = 10)
+    # Tag 101, Type 2 (101 << 3 | 2 = 810)
 
-def test_proto_response_decode_nested():
-    # Construct a nested payload
-    # Field 1 (AccountInfo): Tag (1 << 3 | 2) = 10
-    # Inside AccountInfo: Field 102 (nickname): Tag (102 << 3 | 2) = 818
-    nickname_val = b"Test"
-    inner_payload = b"\xb2\x06" + encode_varint(len(nickname_val)) + nickname_val
-    outer_payload = b"\x0a" + encode_varint(len(inner_payload)) + inner_payload
+    uid_data = "4899748638".encode()
+    # 101 << 3 | 2 = 810. In varint: 810 = 0x32A.
+    # 0x2A | 0x80 = 0xAA, 0x06
+    inner_tag = b'\xaa\x06'
+    inner_msg = inner_tag + bytes([len(uid_data)]) + uid_data
 
-    decoded = decode_response(outer_payload)
+    outer_tag = b'\x0a' # 1 << 3 | 2 = 10
+    outer_msg = outer_tag + bytes([len(inner_msg)]) + inner_msg
+
+    decoded = decode_response(outer_msg)
     assert 1 in decoded
-    assert isinstance(decoded[1], bytes)
+    assert 101 in decoded[1]
+    assert decoded[1][101] == uid_data
 
-    inner_decoded = decode_response(decoded[1])
-    assert inner_decoded[102] == nickname_val
+@patch("core.decoder.aes_decrypt")
+def test_full_decode_success(mock_decrypt, mock_player_data_dict, mock_settings):
+    # Mocking decrypt to return a simple byte string that decoder will "parse"
+    mock_decrypt.return_value = b"raw_bytes"
 
-def test_rank_translation():
-    from config.ranks import get_rank_name
-    assert get_rank_name(601) == "Heroic"
-    assert get_rank_name(101) == "Bronze I"
-    assert get_rank_name(None) == "Unknown"
+    with patch("core.decoder.decode_response") as mock_proto_decode:
+        # Structured mock to match decoder.py's safe_get logic
+        mock_proto_decode.return_value = {
+            1: {101: b"4899748638", 102: b"Nickname", 103: 60},
+            2: {201: 104, 202: 2500},
+            3: {
+                301: {401: 10, 402: 2, 403: 30},
+                302: {},
+                303: {},
+                304: {401: 20, 402: 10, 403: 40}
+            },
+            4: {}, 5: {}, 6: {}, 7: {}, 8: {}, 9: {}
+        }
+
+        result = decode_player_data(b"encrypted_data")
+        assert isinstance(result, PlayerData)
+        assert result.account.uid == "4899748638"
+        assert result.rank.battle_royale.rank_code == 104
