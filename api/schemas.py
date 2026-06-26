@@ -1,6 +1,7 @@
-from typing import Optional, List, Annotated, Union
+from typing import Optional, List, Annotated, Dict
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from config.regions import REGION_MAP
+import time
 
 # --- Input Models ---
 
@@ -37,7 +38,7 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     retryable: bool
-    extra: Optional[dict] = None
+    extra: Optional[Dict] = None
 
 # --- Player Data Sub-Models ---
 
@@ -100,7 +101,7 @@ class CSRankedStats(BaseModel):
 
 class StatsInfo(BaseModel):
     battle_royale: BRStats
-    clash_squad: dict[str, CSRankedStats]
+    clash_squad: Dict[str, CSRankedStats]
 
 class GuildLeader(BaseModel):
     uid: str

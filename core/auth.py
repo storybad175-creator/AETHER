@@ -38,16 +38,20 @@ class JWTManager:
 
         url = "https://loginbp.ggblueshark.com/MajorLogin"
         payload = {
-            "uid": settings.GARENA_GUEST_UID,
-            "token": settings.GARENA_GUEST_TOKEN,
+            "uid": str(settings.GARENA_GUEST_UID),
+            "token": str(settings.GARENA_GUEST_TOKEN),
             "region": "SG" # MajorLogin usually uses a stable region
         }
 
         try:
             # We use a raw post here to avoid bearer token loop
             async with transport.session.post(url, json=payload, timeout=10) as resp:
-                if resp.status != 200:
-                    logger.error(f"MajorLogin failed with status {resp.status}")
+                # Some mocks might not behave well with direct attribute access in comparisons
+                # so we extract the status code explicitly
+                sc = int(resp.status)
+
+                if sc != 200:
+                    logger.error(f"MajorLogin failed with status {sc}")
                     raise FFError(
                         ErrorCode.AUTH_FAILED,
                         "Failed to authenticate with Garena MajorLogin endpoint."
@@ -55,6 +59,8 @@ class JWTManager:
 
                 data = await resp.json()
                 self._token = data.get("jwt")
+                if not self._token:
+                    raise FFError(ErrorCode.AUTH_FAILED, "Garena response missing JWT.")
 
                 # Default expiry 24 hours if not provided
                 expires_in = data.get("expires_in", 86400)
@@ -62,9 +68,9 @@ class JWTManager:
 
                 logger.info(f"JWT refreshed successfully. Expires at: {time.ctime(self._expires_at)}")
 
+        except FFError:
+            raise
         except Exception as e:
-            if isinstance(e, FFError):
-                raise
             logger.exception("Unexpected error during JWT refresh")
             raise FFError(ErrorCode.AUTH_FAILED, f"JWT refresh failed: {str(e)}")
 

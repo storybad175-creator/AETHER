@@ -7,11 +7,11 @@ A high-performance, asynchronous Python API and CLI for fetching comprehensive p
 - **All 14 Regions Supported**: IND, BR, SG, RU, ID, TW, US, VN, TH, ME, PK, CIS, BD, NA.
 - **Deep Data Retrieval**: Account info, BR/CS ranks, detailed stats (Solo/Duo/Squad), Guild info, Pet details, equipped cosmetics, and ban status.
 - **Robust Architecture**:
-  - AES-CBC payload encryption/decryption.
+  - AES-CBC payload encryption/decryption (Strategy B recursive parsing).
   - Dual Protobuf strategy (Compiled / Raw Binary fallback).
-  - JWT lifecycle management with auto-refresh.
-  - TTL In-memory cache with LRU eviction.
-  - Exponential backoff and retry logic.
+  - JWT lifecycle management with auto-refresh and proactive expiry handling.
+  - TTL In-memory cache with LRU eviction and stampede protection.
+  - Exponential backoff and retry logic (4 attempts).
 - **Dual Interface**: FastAPI web server and a powerful CLI.
 
 ## Installation
@@ -34,8 +34,8 @@ pip install -r requirements.txt
 
 ## Configuration (.env)
 
-1. **Garena Guest Credentials**: Use Frida or a proxy (like Burp/Proxyman) to capture the `MajorLogin` request from the Free Fire app to get your guest UID and Token.
-2. **AES Constants**: Key and IV are extracted from the APK's native libraries (`libil2cpp.so` or `libunity.so`).
+1. **Garena Guest Credentials**: Use Frida or a proxy (like Burp/Proxyman) to capture the `MajorLogin` request from the Free Fire app to get your `GARENA_GUEST_UID` and `GARENA_GUEST_TOKEN`.
+2. **AES Constants**: `AES_KEY` (32-byte hex) and `AES_IV` (16-byte hex) are extracted from the APK's native libraries.
 3. **OB Version**: Update `OB_VERSION` in `.env` when a new game update is released.
 
 ## Usage
@@ -45,17 +45,17 @@ pip install -r requirements.txt
 python main.py --port 8080
 ```
 Endpoints:
-- `GET /player?uid={uid}&region={region}`
-- `GET /batch?uids={u1,u2}&region={region}`
-- `GET /health`
-- `GET /regions`
+- `GET /player?uid={uid}&region={region}`: Single player lookup.
+- `GET /batch?uids={u1,u2}&region={region}`: Up to 10 players concurrently.
+- `GET /health`: System health and version.
+- `GET /regions`: List supported region codes.
 
 ### CLI
 ```bash
 # Single lookup
 python cli.py --uid 123456789 --region IND
 
-# Batch lookup from file
+# Batch lookup from file (JSONL output)
 python cli.py --batch uids.txt --region SG
 
 # List regions
@@ -64,7 +64,7 @@ python cli.py --regions
 
 ## Testing
 ```bash
-pytest
+python -m pytest
 ```
 
 ## Disclaimer
