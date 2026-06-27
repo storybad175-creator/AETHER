@@ -2,7 +2,7 @@ import time
 import uuid
 import logging
 import asyncio
-from typing import Dict, List
+from typing import Dict, List, Optional, Any
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.responses import JSONResponse
@@ -13,6 +13,7 @@ from pydantic import ValidationError
 logger = logging.getLogger(__name__)
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
+    """Injects a unique X-Request-ID into every request and response."""
     async def dispatch(self, request: Request, call_next):
         request_id = str(uuid.uuid4())
         request.state.request_id = request_id
@@ -21,56 +22,75 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         return response
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
+    """
+    Implements a sliding-window rate limit per client IP.
+    Uses asyncio.Lock to ensure thread-safety during check-and-update.
+    """
     def __init__(self, app):
         super().__init__(app)
         self.visits: Dict[str, List[float]] = {}
-        # Start background cleanup task
+        self._lock = asyncio.Lock()
         self._cleanup_task = asyncio.create_task(self._cleanup_loop())
 
     async def _cleanup_loop(self):
-        """Periodically removes inactive client IP records."""
+        """Background task to prune inactive client IPs from memory every 10 minutes."""
         while True:
-            await asyncio.sleep(300) # Every 5 minutes
-            now = time.time()
-            to_delete = []
-            for ip, ts_list in self.visits.items():
-                # If no requests in the last 5 minutes, consider inactive
-                if not ts_list or now - ts_list[-1] > 300:
-                    to_delete.append(ip)
-
-            for ip in to_delete:
-                del self.visits[ip]
+            await asyncio.sleep(600)
+            async with self._lock:
+                now = time.time()
+                to_delete = [ip for ip, ts in self.visits.items() if not ts or now - ts[-1] > 600]
+                for ip in to_delete:
+                    del self.visits[ip]
+                if to_delete:
+                    logger.debug(f"RateLimit: Pruned {len(to_delete)} inactive IPs.")
 
     async def dispatch(self, request: Request, call_next):
         client_ip = request.client.host
         now = time.time()
 
-        # Filter timestamps within the last 60 seconds
-        self.visits[client_ip] = [t for t in self.visits.get(client_ip, []) if now - t < 60]
+        async with self._lock:
+            # Filter and update window
+            history = [t for t in self.visits.get(client_ip, []) if now - t < 60]
 
-        if len(self.visits[client_ip]) >= settings.RATE_LIMIT_RPM:
-            return JSONResponse(
-                status_code=429,
-                content={
-                    "error": {
-                        "code": "RATE_LIMITED",
-                        "message": "Too many requests. Please try again later.",
-                        "retryable": True
-                    }
-                },
-                headers={"Retry-After": "60"}
-            )
+            if len(history) >= settings.RATE_LIMIT_RPM:
+                return JSONResponse(
+                    status_code=429,
+                    content={
+                        "metadata": self._get_error_metadata(request),
+                        "data": None,
+                        "error": {
+                            "code": ErrorCode.RATE_LIMITED,
+                            "message": f"Rate limit exceeded ({settings.RATE_LIMIT_RPM} RPM).",
+                            "retryable": True,
+                            "extra": {"retry_after": 60}
+                        }
+                    },
+                    headers={"Retry-After": "60"}
+                )
 
-        self.visits[client_ip].append(now)
+            history.append(now)
+            self.visits[client_ip] = history
+
         return await call_next(request)
+
+    def _get_error_metadata(self, request: Request) -> Dict[str, Any]:
+        return {
+            "request_uid": request.query_params.get("uid", "N/A"),
+            "request_region": request.query_params.get("region", "N/A"),
+            "fetched_at": time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            "response_time_ms": 0,
+            "api_version": settings.OB_VERSION,
+            "cache_hit": False
+        }
 
 async def error_handler_middleware(request: Request, call_next):
-    try:
-        return await call_next(request)
-    except FFError as exc:
-        status_code = ERROR_HTTP_MAP.get(exc.code, 500)
+    """
+    Global exception handler to ensure all errors follow the PlayerResponse schema.
+    Catches FFError, Pydantic ValidationError, and unexpected Exceptions.
+    """
+    def build_error_response(code: str, message: str, retryable: bool, status: int, extra: Optional[dict] = None):
         return JSONResponse(
-            status_code=status_code,
+            status_code=status,
             content={
                 "metadata": {
                     "request_uid": request.query_params.get("uid", "N/A"),
@@ -82,33 +102,37 @@ async def error_handler_middleware(request: Request, call_next):
                 },
                 "data": None,
                 "error": {
-                    "code": exc.code,
-                    "message": exc.message,
-                    "retryable": exc.retryable,
-                    "extra": exc.extra
+                    "code": code,
+                    "message": message,
+                    "retryable": retryable,
+                    "extra": extra
                 }
             }
+        )
+
+    try:
+        return await call_next(request)
+    except FFError as exc:
+        return build_error_response(
+            exc.code, exc.message, exc.retryable,
+            ERROR_HTTP_MAP.get(exc.code, 500), exc.extra
         )
     except ValidationError as exc:
-        return JSONResponse(
-            status_code=400,
-            content={
-                "error": {
-                    "code": "INVALID_INPUT",
-                    "message": exc.errors()[0]["msg"],
-                    "retryable": False
-                }
-            }
-        )
+        # Refine validation errors to map to semantic codes
+        errors = exc.errors()
+        message = errors[0]["msg"] if errors else "Validation error"
+        code = ErrorCode.INVALID_INPUT
+
+        # Try to detect if it's UID or Region specifically
+        loc = str(errors[0].get("loc", ""))
+        if "uid" in loc: code = ErrorCode.INVALID_UID
+        elif "region" in loc: code = ErrorCode.INVALID_REGION
+
+        return build_error_response(code, message, False, 400, {"details": str(exc)})
     except Exception as exc:
-        logger.exception("Unhandled exception")
-        return JSONResponse(
-            status_code=500,
-            content={
-                "error": {
-                    "code": "INTERNAL_ERROR",
-                    "message": "An unexpected internal error occurred.",
-                    "retryable": False
-                }
-            }
+        logger.exception(f"Unhandled system error: {exc}")
+        return build_error_response(
+            ErrorCode.INTERNAL_ERROR,
+            "An unexpected internal server error occurred.",
+            False, 500
         )
