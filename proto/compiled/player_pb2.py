@@ -2,9 +2,26 @@
 # source: player.proto
 
 class PlayerResponse:
+    """Hand-crafted fallback for PlayerResponse when protoc is unavailable."""
     def __init__(self):
-        pass
+        self.account = None
+        self.rank = None
+        self.stats = None
+        self._raw_data = {}
 
-    def ParseFromString(self, data):
-        # Decoding is primarily handled by Strategy B in decoder.py
-        pass
+    def ParseFromString(self, data: bytes):
+        from core.proto import decode_response_raw
+        self._raw_data = decode_response_raw(data)
+        # In a real compiled class, this would populate nested objects.
+        # Here we just store the raw dict for message_to_dict parity.
+        return self
+
+    def ListFields(self):
+        # Mock ListFields for message_to_dict helper
+        from unittest.mock import MagicMock
+        fields = []
+        for fid, val in self._raw_data.items():
+            mock_field = MagicMock()
+            mock_field.number = fid
+            fields.append((mock_field, val))
+        return fields
