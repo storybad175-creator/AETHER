@@ -41,6 +41,15 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
     return result, pos
 
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed repeated varint field."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result
+
 def encode_request_raw(uid: str, region: str, version: str) -> bytes:
     """Encodes a request using raw binary Strategy B."""
     def pack_string(field_id: int, value: str) -> bytes:
@@ -68,17 +77,21 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
 
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            if field_id in result:
+                if not isinstance(result[field_id], list):
+                    result[field_id] = [result[field_id]]
+                result[field_id].append(val)
+            else:
+                result[field_id] = val
         elif wire_type == 1: # 64-bit
-            result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
+            val = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
+            result[field_id] = val
         elif wire_type == 2: # Length-delimited (String, Bytes, or Nested)
             length, pos = decode_varint(data, pos)
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -87,11 +100,22 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             else:
                 result[field_id] = val
         elif wire_type == 5: # 32-bit
-            result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
+            val = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
+            result[field_id] = val
         else:
             raise ValueError(f"Unsupported wire type: {wire_type}")
 
+    return result
+
+def message_to_dict(obj) -> Dict[int, Any]:
+    """
+    Converts a Strategy A (compiled) Protobuf object into a field ID-keyed dictionary.
+    Ensures a unified interface for the decoder regardless of strategy.
+    """
+    result = {}
+    for field, value in obj.ListFields():
+        result[field.number] = value
     return result
 
 # --- Public API ---
@@ -112,4 +136,6 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    # Decoding is always entry-level Strategy B in this implementation
+    # to maintain simplicity and unified dict mapping.
     return decode_response_raw(data)

@@ -2,12 +2,19 @@
 # source: request.proto
 
 class PlayerRequest:
+    """Hand-crafted fallback for PlayerRequest when protoc is unavailable."""
     def __init__(self):
         self.uid = ""
         self.region = ""
         self.version = ""
 
-    def SerializeToString(self):
-        # Minimal implementation of Protobuf encoding for PlayerRequest
+    def SerializeToString(self) -> bytes:
         from core.proto import encode_request_raw
         return encode_request_raw(self.uid, self.region, self.version)
+
+    def ParseFromString(self, data: bytes):
+        from core.proto import decode_response_raw
+        d = decode_response_raw(data)
+        self.uid = d.get(1, b"").decode("utf-8") if isinstance(d.get(1), bytes) else str(d.get(1, ""))
+        self.region = d.get(2, b"").decode("utf-8") if isinstance(d.get(2), bytes) else str(d.get(2, ""))
+        self.version = d.get(3, b"").decode("utf-8") if isinstance(d.get(3), bytes) else str(d.get(3, ""))
