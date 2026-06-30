@@ -1,4 +1,4 @@
-from typing import Optional, List, Annotated, Union
+from typing import Optional, List, Annotated, Dict
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from config.regions import REGION_MAP
 
@@ -37,7 +37,7 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     retryable: bool
-    extra: Optional[dict] = None
+    extra: Optional[Dict] = None
 
 # --- Player Data Sub-Models ---
 
@@ -100,7 +100,7 @@ class CSRankedStats(BaseModel):
 
 class StatsInfo(BaseModel):
     battle_royale: BRStats
-    clash_squad: dict[str, CSRankedStats]
+    clash_squad: Dict[str, CSRankedStats] # Maps "ranked" -> CSRankedStats
 
 class GuildLeader(BaseModel):
     uid: str
@@ -132,8 +132,8 @@ class CosmeticsInfo(BaseModel):
     banner_id: Optional[int] = None
     pin_id: Optional[int] = None
     character_id: Optional[int] = None
-    equipped_outfit_ids: List[int] = []
-    equipped_weapon_skin_ids: List[int] = []
+    equipped_outfit_ids: List[int] = Field(default_factory=list)
+    equipped_weapon_skin_ids: List[int] = Field(default_factory=list)
 
 class PassInfo(BaseModel):
     booyah_pass_level: Optional[int] = None

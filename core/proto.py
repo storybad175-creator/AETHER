@@ -41,6 +41,15 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
     return result, pos
 
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed list of varints from bytes."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result
+
 def encode_request_raw(uid: str, region: str, version: str) -> bytes:
     """Encodes a request using raw binary Strategy B."""
     def pack_string(field_id: int, value: str) -> bytes:
@@ -60,15 +69,20 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
     while pos < len(data):
         try:
             tag, pos = decode_varint(data, pos)
-        except IndexError:
-            break # Reached end of data
+        except (IndexError, struct.error):
+            break # Reached end of data or invalid format
 
         field_id = tag >> 3
         wire_type = tag & 0x07
 
         if wire_type == 0: # Varint
             val, pos = decode_varint(data, pos)
-            result[field_id] = val
+            if field_id in result:
+                if not isinstance(result[field_id], list):
+                    result[field_id] = [result[field_id]]
+                result[field_id].append(val)
+            else:
+                result[field_id] = val
         elif wire_type == 1: # 64-bit
             result[field_id] = struct.unpack("<Q", data[pos:pos+8])[0]
             pos += 8
@@ -77,10 +91,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -90,7 +101,8 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             result[field_id] = struct.unpack("<I", data[pos:pos+4])[0]
             pos += 4
         else:
-            raise ValueError(f"Unsupported wire type: {wire_type}")
+            # Wire type 3, 4 are deprecated.
+            pass
 
     return result
 

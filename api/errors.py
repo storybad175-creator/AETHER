@@ -4,6 +4,7 @@ from typing import Optional, Any, Dict
 class ErrorCode(str, Enum):
     INVALID_UID = "INVALID_UID"
     INVALID_REGION = "INVALID_REGION"
+    INVALID_INPUT = "INVALID_INPUT"
     PLAYER_NOT_FOUND = "PLAYER_NOT_FOUND"
     AUTH_FAILED = "AUTH_FAILED"
     RATE_LIMITED = "RATE_LIMITED"
@@ -30,6 +31,7 @@ class FFError(Exception):
 ERROR_HTTP_MAP = {
     ErrorCode.INVALID_UID: 400,
     ErrorCode.INVALID_REGION: 400,
+    ErrorCode.INVALID_INPUT: 400,
     ErrorCode.AUTH_FAILED: 401,
     ErrorCode.PLAYER_NOT_FOUND: 404,
     ErrorCode.RATE_LIMITED: 429,
