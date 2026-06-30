@@ -1,13 +1,16 @@
 import asyncio
 import time
-from fastapi import APIRouter, Query
+import logging
+from fastapi import APIRouter, Query, Request
 from typing import List, Optional
 from core.fetcher import fetch_player
-from api.schemas import PlayerResponse
+from api.schemas import PlayerResponse, ResponseMetadata, ErrorDetail
 from config.regions import REGION_MAP
 from config.settings import settings
+from api.errors import FFError, ErrorCode
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 @router.get("/player", response_model=PlayerResponse)
 async def get_player(
@@ -22,10 +25,43 @@ async def get_players_batch(
     uids: str = Query(..., description="Comma-separated list of UIDs"),
     region: str = Query(..., description="Region code")
 ):
-    """Fetches multiple players concurrently (max 10)."""
+    """Fetches multiple players concurrently (max 10). Handles individual failures."""
     uid_list = [uid.strip() for uid in uids.split(",") if uid.strip()][:10]
-    tasks = [fetch_player(uid, region) for uid in uid_list]
-    return await asyncio.gather(*tasks)
+
+    # We use return_exceptions=True to handle individual failures without crashing the batch
+    results = await asyncio.gather(*[fetch_player(uid, region) for uid in uid_list], return_exceptions=True)
+
+    final_responses = []
+    for i, res in enumerate(results):
+        if isinstance(res, PlayerResponse):
+            final_responses.append(res)
+        elif isinstance(res, FFError):
+            final_responses.append(PlayerResponse(
+                metadata=ResponseMetadata(
+                    request_uid=uid_list[i],
+                    request_region=region,
+                    fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    response_time_ms=0,
+                    api_version=settings.OB_VERSION,
+                    cache_hit=False
+                ),
+                error=ErrorDetail(code=res.code, message=res.message, retryable=res.retryable, extra=res.extra)
+            ))
+        else:
+            logger.error(f"Batch unexpected error for {uid_list[i]}: {res}")
+            final_responses.append(PlayerResponse(
+                metadata=ResponseMetadata(
+                    request_uid=uid_list[i],
+                    request_region=region,
+                    fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+                    response_time_ms=0,
+                    api_version=settings.OB_VERSION,
+                    cache_hit=False
+                ),
+                error=ErrorDetail(code=ErrorCode.SERVICE_UNAVAILABLE, message="Internal batch error", retryable=False)
+            ))
+
+    return final_responses
 
 @router.get("/health")
 async def health_check():
