@@ -13,6 +13,20 @@ except (ImportError, AttributeError):
     HAS_COMPILED = False
     logger.info("Protoc compiled modules not found. Using raw Strategy B parser.")
 
+def message_to_dict(message) -> Dict[int, Any]:
+    """Converts a compiled Protobuf message into a field ID-keyed dictionary."""
+    result = {}
+    for field_descriptor, value in message.ListFields():
+        field_id = field_descriptor.number
+        if field_descriptor.type == field_descriptor.TYPE_MESSAGE:
+            if field_descriptor.label == field_descriptor.LABEL_REPEATED:
+                result[field_id] = [message_to_dict(v) for v in value]
+            else:
+                result[field_id] = message_to_dict(value)
+        else:
+            result[field_id] = value
+    return result
+
 # --- Strategy B: Raw Protobuf Parser ---
 
 def encode_varint(value: int) -> bytes:
@@ -77,10 +91,7 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
             if field_id in result:
-                # Handle repeated fields
                 if not isinstance(result[field_id], list):
                     result[field_id] = [result[field_id]]
                 result[field_id].append(val)
@@ -112,4 +123,14 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    # Note: We always return the Dict[int, Any] to maintain a unified interface
+    # for the decoder, whether it came from Strategy A or B.
+    if HAS_COMPILED:
+        try:
+            resp = player_pb2.PlayerResponse()
+            resp.ParseFromString(data)
+            return message_to_dict(resp)
+        except Exception as e:
+            logger.warning(f"Strategy A decoding failed: {e}. Falling back to Strategy B.")
+
     return decode_response_raw(data)

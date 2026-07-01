@@ -14,25 +14,40 @@ async def run_batch(file_path: str, region: str):
     """Processes a file containing UIDs and prints results as JSONL."""
     try:
         with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+            # Deduplicate UIDs
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
 
-        for uid in uids:
-            try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
-            except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+        semaphore = asyncio.Semaphore(10)
+
+        async def fetch_with_semaphore(uid):
+            async with semaphore:
+                try:
+                    return await fetch_player(uid, region)
+                except Exception as e:
+                    return {"uid": uid, "error": str(e)}
+
+        tasks = [fetch_with_semaphore(uid) for uid in uids]
+        results = await asyncio.gather(*tasks)
+
+        for result in results:
+            if isinstance(result, dict):
+                print(json.dumps(result), file=sys.stderr)
+            else:
+                print(result.model_dump_json(by_alias=True))
+    except FileNotFoundError:
+        print(f"Error: File not found {file_path}", file=sys.stderr)
     finally:
         await transport.close()
 
 async def main():
-    parser = argparse.ArgumentParser(description="Free Fire UID Verification CLI")
+    parser = argparse.ArgumentParser(description="Free Fire UID Verification CLI — APEX v3.0 UNLIMITED")
     parser.add_argument("--uid", type=str, help="Player UID to fetch")
     parser.add_argument("--region", type=str, help="Region code (e.g. IND, SG)")
-    parser.add_argument("--batch", type=str, help="Path to file containing UIDs")
+    parser.add_argument("--batch", type=str, help="Path to file containing UIDs (one per line)")
     parser.add_argument("--regions", action="store_true", help="List supported regions")
     parser.add_argument("--health", action="store_true", help="Check API health")
     parser.add_argument("--format", choices=["pretty", "compact"], default="pretty", help="Output format")
+    parser.add_argument("--no-color", action="store_true", help="Disable colorized output")
 
     args = parser.parse_args()
 
@@ -42,7 +57,7 @@ async def main():
 
     if args.health:
         # Mock health check for CLI
-        print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
+        print(json.dumps({"status": "ok", "interface": "CLI", "active_regions": len(REGION_MAP)}, indent=2))
         return
 
     if args.batch:
@@ -56,7 +71,7 @@ async def main():
         try:
             result = await fetch_player(args.uid, args.region)
             indent = 2 if args.format == "pretty" else None
-            print(result.model_dump_json(indent=indent))
+            print(result.model_dump_json(by_alias=True, indent=indent))
         except Exception as e:
             print(f"Error: {e}", file=sys.stderr)
             sys.exit(1)

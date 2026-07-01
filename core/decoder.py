@@ -1,11 +1,31 @@
 import time
 import logging
-from typing import Any, Dict, Optional, Union
+import struct
+from typing import Any, Dict, Optional, Union, List
 from core.crypto import aes_decrypt
 from core.proto import decode_response
 from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
+
+logger = logging.getLogger(__name__)
+
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed repeated varint field."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val = 0
+        shift = 0
+        while True:
+            b = data[pos]
+            val |= (b & 0x7F) << shift
+            pos += 1
+            if not (b & 0x80):
+                break
+            shift += 7
+        result.append(val)
+    return result
 
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
@@ -17,7 +37,6 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         decrypted_bytes = aes_decrypt(raw_encrypted)
 
         # Step 2: Protobuf Decode (Top level)
-        # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
         raw_msg = decode_response(decrypted_bytes)
 
         def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
@@ -26,6 +45,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         def decode_nested(data: Any) -> Dict[int, Any]:
             if isinstance(data, bytes):
                 return decode_response(data)
+            if isinstance(data, dict):
+                return data
             return {}
 
         def to_str(data: Any) -> Optional[str]:
@@ -36,10 +57,18 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                     return None
             return str(data) if data is not None else None
 
+        def format_iso(epoch: Optional[int]) -> Optional[str]:
+            if epoch is None or epoch == 0:
+                return None
+            return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
+
         # --- Sub-message Decoders ---
 
         # 1: Account
         acc_raw = decode_nested(safe_get(raw_msg, 1))
+        created_at_epoch = safe_get(acc_raw, 113)
+        last_login_epoch = safe_get(acc_raw, 114)
+
         account = {
             "uid": to_str(safe_get(acc_raw, 101)),
             "nickname": to_str(safe_get(acc_raw, 102)),
@@ -53,8 +82,10 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "honor_score": safe_get(acc_raw, 110),
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
-            "created_at_epoch": safe_get(acc_raw, 113),
-            "last_login_epoch": safe_get(acc_raw, 114),
+            "created_at_epoch": created_at_epoch,
+            "created_at": format_iso(created_at_epoch),
+            "last_login_epoch": last_login_epoch,
+            "last_login": format_iso(last_login_epoch),
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -80,8 +111,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         # 3: Stats
         stats_raw = decode_nested(safe_get(raw_msg, 3))
 
-        def parse_stat_line(data_bytes: bytes) -> Dict[str, Any]:
-            d = decode_response(data_bytes)
+        def parse_stat_line(data: Any) -> Dict[str, Any]:
+            d = decode_nested(data)
             m = safe_get(d, 401, 0)
             w = safe_get(d, 402, 0)
             k = safe_get(d, 403, 0)
@@ -111,7 +142,7 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
                 "ranked": {
                     "matches": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 401, 0),
                     "wins": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 402, 0),
-                    "win_rate": "0.00%", # Computed by Pydantic or manually if needed
+                    "win_rate": "0.00%",
                     "kills": safe_get(decode_nested(safe_get(stats_raw, 304, b"")), 403, 0),
                     "kd_ratio": 0.0
                 }
@@ -156,11 +187,14 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
         # 6: Cosmetics
         cosm_raw = decode_nested(safe_get(raw_msg, 6))
 
-        def to_int_list(data: Any) -> list[int]:
+        def to_int_list(data: Any) -> List[int]:
             if isinstance(data, list):
                 return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
             if isinstance(data, bytes):
-                return [int.from_bytes(data, 'little')] # Simplified
+                try:
+                    return decode_varint_list(data)
+                except:
+                    return []
             return []
 
         cosmetics = {
