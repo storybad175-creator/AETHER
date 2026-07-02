@@ -1,4 +1,4 @@
-from typing import Optional, List, Annotated, Union
+from typing import Optional, List, Annotated, Union, Dict, Any
 from pydantic import BaseModel, Field, field_validator, ConfigDict
 from config.regions import REGION_MAP
 
@@ -32,6 +32,7 @@ class ResponseMetadata(BaseModel):
     response_time_ms: int
     api_version: str
     cache_hit: bool
+    request_id: Optional[str] = None
 
 class ErrorDetail(BaseModel):
     code: str
@@ -100,7 +101,7 @@ class CSRankedStats(BaseModel):
 
 class StatsInfo(BaseModel):
     battle_royale: BRStats
-    clash_squad: dict[str, CSRankedStats]
+    clash_squad: Dict[str, CSRankedStats]
 
 class GuildLeader(BaseModel):
     uid: str
