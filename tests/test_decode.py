@@ -34,4 +34,4 @@ def test_rank_translation():
     from config.ranks import get_rank_name
     assert get_rank_name(601) == "Heroic"
     assert get_rank_name(101) == "Bronze I"
-    assert get_rank_name(None) == "Unknown"
+    assert get_rank_name(None) == "Unranked"
