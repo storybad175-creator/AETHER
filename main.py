@@ -44,5 +44,6 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--port":
         port = int(sys.argv[2])
 
-    logger.info(f"API Banner: OB53 UNLIMITED - Active Regions: 14")
+    from config.regions import REGION_MAP
+    logger.info(f"API Banner: {settings.OB_VERSION} UNLIMITED - Active Regions: {len(REGION_MAP)}")
     uvicorn.run(app, host="0.0.0.0", port=port)
