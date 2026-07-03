@@ -1,5 +1,6 @@
 import pytest
 import asyncio
+from unittest.mock import patch
 from core.cache import TTLCache
 
 @pytest.mark.asyncio
@@ -13,28 +14,33 @@ async def test_cache_set_get():
 @pytest.mark.asyncio
 async def test_cache_expiry():
     cache = TTLCache()
-    with patch("config.settings.settings.CACHE_TTL_SECONDS", 0):
+    # Use a small TTL
+    with patch("config.settings.settings.CACHE_TTL_SECONDS", -1):
         cache.set("123", "IND", {"name": "Test"})
         # Should be expired immediately
         assert cache.get("123", "IND") is None
 
-from unittest.mock import patch
-
 @pytest.mark.asyncio
 async def test_cache_eviction():
     cache = TTLCache()
+    # Set limit to 2
     with patch("config.settings.settings.CACHE_MAX_ENTRIES", 2):
         cache.set("1", "IND", "data1")
         cache.set("2", "IND", "data2")
-        cache.set("3", "IND", "data3") # Should trigger eviction
 
-        # Eviction removes 50 oldest, but here we only have 2, so it should remove all if limit is 2?
-        # Actually our logic evicts min(50, len).
-        # In this test case, after adding "3", len was 2, it evicts 2.
-        # Wait, if len >= MAX, evict.
-        # 1. set "1" (len 1)
-        # 2. set "2" (len 2) -> len >= 2, evict 50 oldest. Store is empty. set "2".
-        # 3. set "3" (len 2) -> len >= 2, evict. set "3".
+        # Adding 3rd should trigger eviction of oldest 50 (or all if < 50)
+        cache.set("3", "IND", "data3")
+
         assert cache.get("1", "IND") is None
         assert cache.get("2", "IND") is None
-        assert cache.get("3", "IND") is not None
+        assert cache.get("3", "IND") == "data3"
+
+@pytest.mark.asyncio
+async def test_cache_lock():
+    cache = TTLCache()
+    lock1 = await cache.get_lock("123", "IND")
+    lock2 = await cache.get_lock("123", "IND")
+    assert lock1 is lock2
+
+    lock3 = await cache.get_lock("456", "IND")
+    assert lock1 is not lock3

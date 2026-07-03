@@ -110,6 +110,18 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
     return encode_request_raw(uid, region, version)
 
+def decode_varint_list(data: bytes) -> List[int]:
+    """
+    Decodes a list of varints. Handles both packed repeated fields
+    and individual varint entries in Strategy B.
+    """
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result
+
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
     return decode_response_raw(data)

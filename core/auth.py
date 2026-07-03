@@ -60,7 +60,7 @@ class JWTManager:
                 expires_in = data.get("expires_in", 86400)
                 self._expires_at = time.time() + float(expires_in)
 
-                logger.info(f"JWT refreshed successfully. Expires at: {time.ctime(self._expires_at)}")
+                logger.info(f"JWT refreshed successfully. Expiry: {time.ctime(self._expires_at)}")
 
         except Exception as e:
             if isinstance(e, FFError):
