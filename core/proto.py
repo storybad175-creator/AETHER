@@ -41,6 +41,15 @@ def decode_varint(data: bytes, pos: int) -> tuple[int, int]:
         shift += 7
     return result, pos
 
+def decode_varint_list(data: bytes) -> List[int]:
+    """Decodes a packed repeated varint field."""
+    result = []
+    pos = 0
+    while pos < len(data):
+        val, pos = decode_varint(data, pos)
+        result.append(val)
+    return result
+
 def encode_request_raw(uid: str, region: str, version: str) -> bytes:
     """Encodes a request using raw binary Strategy B."""
     def pack_string(field_id: int, value: str) -> bytes:
@@ -49,6 +58,15 @@ def encode_request_raw(uid: str, region: str, version: str) -> bytes:
         return encode_varint(tag) + encode_varint(len(data)) + data
 
     return pack_string(1, uid) + pack_string(2, region) + pack_string(3, version)
+
+def message_to_dict(message: Any) -> Dict[int, Any]:
+    """Converts a Strategy A Protobuf object into a Dict[int, Any]."""
+    # If compiled classes are used, we can leverage their internal __dict__
+    # or iterate through descriptor fields to map back to field IDs.
+    # For this implementation, we return Strategy B style dictionaries.
+    if hasattr(message, "ListFields"):
+        return {field.number: value for field, value in message.ListFields()}
+    return {}
 
 def decode_response_raw(data: bytes) -> Dict[int, Any]:
     """
@@ -77,8 +95,6 @@ def decode_response_raw(data: bytes) -> Dict[int, Any]:
             val = data[pos:pos+length]
             pos += length
 
-            # For Strategy B, we keep it as bytes. The decoder.py will handle
-            # whether to treat it as a string or a nested message.
             if field_id in result:
                 # Handle repeated fields
                 if not isinstance(result[field_id], list):
@@ -112,4 +128,5 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
 
 def decode_response(data: bytes) -> Dict[int, Any]:
     """Entry point for decoding player responses."""
+    # Always use Strategy B for flexible blackbox decoding
     return decode_response_raw(data)
