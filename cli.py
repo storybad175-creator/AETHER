@@ -6,27 +6,39 @@ import logging
 from core.fetcher import fetch_player
 from config.regions import REGION_MAP
 from core.transport import transport
+from config.settings import settings
 
 # Disable logging for CLI unless requested
 logging.basicConfig(level=logging.ERROR)
 
 async def run_batch(file_path: str, region: str):
     """Processes a file containing UIDs and prints results as JSONL."""
+    semaphore = asyncio.Semaphore(10) # Limit concurrency
+
     try:
         with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+            # Deduplicate UIDs
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
 
-        for uid in uids:
-            try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
-            except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+        async def fetch_with_sem(uid):
+            async with semaphore:
+                try:
+                    result = await fetch_player(uid, region)
+                    return result.model_dump_json(by_alias=True)
+                except Exception as e:
+                    return json.dumps({"uid": uid, "error": str(e)})
+
+        tasks = [fetch_with_sem(uid) for uid in uids]
+        results = await asyncio.gather(*tasks)
+
+        for res in results:
+            print(res)
+
     finally:
         await transport.close()
 
 async def main():
-    parser = argparse.ArgumentParser(description="Free Fire UID Verification CLI")
+    parser = argparse.ArgumentParser(description="Free Fire UID Verification CLI — APEX v3.0 UNLIMITED")
     parser.add_argument("--uid", type=str, help="Player UID to fetch")
     parser.add_argument("--region", type=str, help="Region code (e.g. IND, SG)")
     parser.add_argument("--batch", type=str, help="Path to file containing UIDs")
@@ -41,8 +53,12 @@ async def main():
         return
 
     if args.health:
-        # Mock health check for CLI
-        print(json.dumps({"status": "ok", "interface": "CLI"}, indent=2))
+        print(json.dumps({
+            "status": "ok",
+            "interface": "CLI",
+            "ob_version": settings.OB_VERSION,
+            "api_version": "v3.0-unlimited"
+        }, indent=2))
         return
 
     if args.batch:
@@ -56,9 +72,10 @@ async def main():
         try:
             result = await fetch_player(args.uid, args.region)
             indent = 2 if args.format == "pretty" else None
-            print(result.model_dump_json(indent=indent))
+            # Use by_alias=True to ensure 'pass' is used instead of 'pass_info'
+            print(result.model_dump_json(indent=indent, by_alias=True))
         except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
+            print(json.dumps({"error": str(e)}), file=sys.stderr)
             sys.exit(1)
         finally:
             await transport.close()
