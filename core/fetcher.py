@@ -25,20 +25,20 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
         req = PlayerRequest(uid=uid, region=region)
         uid = req.uid
         region = req.region
-    except Exception as e:
-        # This will be caught by the outer try-except if not handled
+    except Exception:
+        # Re-raise to let middleware handle it
         raise
 
     # 2. Cache Check
     cached_data = cache.get(uid, region)
     if cached_data:
-        duration = int((time.monotonic() - start_time) * 1000)
+        duration_ms = int((time.monotonic() - start_time) * 1000)
         return PlayerResponse(
             metadata=ResponseMetadata(
                 request_uid=uid,
                 request_region=region,
                 fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                response_time_ms=duration,
+                response_time_ms=duration_ms,
                 api_version=settings.OB_VERSION,
                 cache_hit=True
             ),
@@ -51,13 +51,13 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
         # Check again in case another coroutine filled it while we waited
         cached_data = cache.get(uid, region)
         if cached_data:
-            duration = int((time.monotonic() - start_time) * 1000)
+            duration_ms = int((time.monotonic() - start_time) * 1000)
             return PlayerResponse(
                 metadata=ResponseMetadata(
                     request_uid=uid,
                     request_region=region,
                     fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                    response_time_ms=duration,
+                    response_time_ms=duration_ms,
                     api_version=settings.OB_VERSION,
                     cache_hit=True
                 ),
@@ -81,13 +81,13 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             # 8. Update Cache
             cache.set(uid, region, player_data)
 
-            duration = int((time.monotonic() - start_time) * 1000)
+            duration_ms = int((time.monotonic() - start_time) * 1000)
             return PlayerResponse(
                 metadata=ResponseMetadata(
                     request_uid=uid,
                     request_region=region,
                     fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-                    response_time_ms=duration,
+                    response_time_ms=duration_ms,
                     api_version=settings.OB_VERSION,
                     cache_hit=False
                 ),
@@ -100,5 +100,5 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             logger.exception(f"Unexpected error fetching player {uid} ({region})")
             raise FFError(
                 ErrorCode.SERVICE_UNAVAILABLE,
-                f"An unexpected error occurred: {str(e)}"
+                f"An unexpected error occurred during fetch: {str(e)}"
             )

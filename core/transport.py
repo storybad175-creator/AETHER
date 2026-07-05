@@ -20,7 +20,6 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
             self._session = aiohttp.ClientSession(
                 headers={
                     "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
@@ -36,7 +35,7 @@ class AsyncTransport:
 
     async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with retry logic (4 attempts total).
         """
         for attempt in range(1, retry_count + 1):
             try:
@@ -64,7 +63,11 @@ class AsyncTransport:
                         raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        # Descriptive error for 404
+                        raise FFError(
+                            ErrorCode.PLAYER_NOT_FOUND,
+                            "Player UID not found in this region. Player may exist in other active regions like SG, IND, BR, or ID."
+                        )
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))
