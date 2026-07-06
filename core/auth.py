@@ -55,6 +55,8 @@ class JWTManager:
 
                 data = await resp.json()
                 self._token = data.get("jwt")
+                if not self._token:
+                     raise FFError(ErrorCode.AUTH_FAILED, "MajorLogin response missing JWT.")
 
                 # Default expiry 24 hours if not provided
                 expires_in = data.get("expires_in", 86400)
@@ -62,11 +64,11 @@ class JWTManager:
 
                 logger.info(f"JWT refreshed successfully. Expires at: {time.ctime(self._expires_at)}")
 
-        except Exception as e:
-            if isinstance(e, FFError):
-                raise
+        except FFError:
+            raise
+        except Exception:
             logger.exception("Unexpected error during JWT refresh")
-            raise FFError(ErrorCode.AUTH_FAILED, f"JWT refresh failed: {str(e)}")
+            raise FFError(ErrorCode.AUTH_FAILED, "Internal authentication lifecycle failure.")
 
     def force_refresh(self):
         """Invalidates current token to trigger refresh on next get_token call."""
