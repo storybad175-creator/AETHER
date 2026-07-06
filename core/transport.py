@@ -20,10 +20,9 @@ class AsyncTransport:
     @property
     def session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
-            # We initialize it here if needed, but main.py should handle life-cycle
             self._session = aiohttp.ClientSession(
                 headers={
-                    "User-Agent": "FreeFire/1.103.1 (Android 13; Pixel 7)",
+                    "User-Agent": f"FreeFire/{settings.OB_VERSION} (Android 13; Pixel 7)",
                     "X-Unity-Version": "2022.3.12f1",
                     "Accept": "application/x-protobuf"
                 }
@@ -34,68 +33,63 @@ class AsyncTransport:
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def post(self, url: str, data: bytes, retry_count: int = 4) -> bytes:
+    async def post(self, url: str, data: bytes, max_attempts: int = 4) -> bytes:
         """
-        Performs a POST request with retry logic.
+        Performs a POST request with strict retry policy and JWT management.
         """
-        for attempt in range(1, retry_count + 1):
+        for attempt in range(1, max_attempts + 1):
             try:
                 headers = {
                     "Content-Type": "application/x-protobuf",
                     "X-Garena-OB": settings.OB_VERSION
                 }
 
-                try:
-                    token = await jwt_manager.get_token()
-                    if token:
-                        headers["Authorization"] = f"Bearer {token}"
-                except Exception as e:
-                    logger.warning(f"Could not retrieve JWT token: {e}. Attempting without auth.")
+                token = await jwt_manager.get_token()
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
 
                 async with self.session.post(url, data=data, headers=headers, timeout=12) as resp:
                     if resp.status == 200:
                         return await resp.read()
 
                     if resp.status == 401:
-                        logger.warning("Received 401 Unauthorized. Refreshing JWT and retrying...")
+                        logger.warning("JWT expired mid-session. Triggering refresh and retry...")
                         jwt_manager.force_refresh()
-                        if attempt < retry_count:
+                        if attempt < max_attempts:
                             continue
-                        raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
+                        raise FFError(ErrorCode.AUTH_FAILED, "Garena authentication failed after refresh.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player not found.")
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))
-                        logger.warning(f"Rate limited (429). Retrying after {retry_after}s...")
-                        if attempt < retry_count:
+                        logger.warning(f"Rate limited (429). Retry-After: {retry_after}s")
+                        if attempt < max_attempts:
                             await asyncio.sleep(retry_after)
                             continue
-                        raise FFError(ErrorCode.RATE_LIMITED, "Exceeded Garena API rate limits.", extra={"retry_after": retry_after})
+                        raise FFError(ErrorCode.RATE_LIMITED, "API rate limit exceeded.", extra={"retry_after": retry_after})
 
                     if resp.status >= 500:
-                        logger.error(f"Garena server error ({resp.status}). Attempt {attempt}/{retry_count}")
-                        if attempt < retry_count:
+                        logger.error(f"Garena Server Error ({resp.status}). Attempt {attempt}/{max_attempts}")
+                        if attempt < max_attempts:
                             await self._backoff(attempt)
                             continue
                         raise FFError(ErrorCode.SERVICE_UNAVAILABLE, "Garena services are currently unavailable.")
 
-                    # Handle other non-200 codes
-                    body = await resp.text()
-                    logger.error(f"Unexpected response {resp.status}: {body}")
                     raise FFError(ErrorCode.SERVICE_UNAVAILABLE, f"Unexpected Garena response: {resp.status}")
 
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                logger.warning(f"Network error on attempt {attempt}: {e}")
-                if attempt < retry_count:
+                logger.warning(f"Network error on attempt {attempt}: {type(e).__name__}")
+                if attempt < max_attempts:
                     await self._backoff(attempt)
                     continue
                 raise FFError(ErrorCode.TIMEOUT, "Connection to Garena timed out.")
 
     async def _backoff(self, attempt: int):
-        """Exponential backoff: 1, 3, 7 seconds."""
-        wait = (2 ** attempt) - 1
+        """Exponential backoff: 1s, 3s, 7s."""
+        wait_times = [0, 1, 3, 7]
+        wait = wait_times[attempt] if attempt < len(wait_times) else 10
         await asyncio.sleep(wait)
 
 # Singleton instance

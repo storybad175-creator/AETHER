@@ -1,7 +1,7 @@
 import pytest
 from core.crypto import aes_encrypt, aes_decrypt
 from core.proto import encode_request, decode_response, encode_varint
-from core.decoder import decode_player_data
+from core.decoder import decode_player_data, format_iso, decode_varint_list
 from api.schemas import PlayerData
 
 def test_aes_round_trip():
@@ -35,3 +35,14 @@ def test_rank_translation():
     assert get_rank_name(601) == "Heroic"
     assert get_rank_name(101) == "Bronze I"
     assert get_rank_name(None) == "Unknown"
+
+def test_format_iso():
+    assert format_iso(1641513600) == "2022-01-07T00:00:00Z"
+    assert format_iso(None) is None
+    assert format_iso(0) is None
+
+def test_decode_varint_list():
+    # Packed varints: 10, 20, 30
+    # 10: 0x0a, 20: 0x14, 30: 0x1e
+    data = b"\x0a\x14\x1e"
+    assert decode_varint_list(data) == [10, 20, 30]
