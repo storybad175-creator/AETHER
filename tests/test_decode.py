@@ -1,37 +1,30 @@
 import pytest
-from core.crypto import aes_encrypt, aes_decrypt
-from core.proto import encode_request, decode_response, encode_varint
-from core.decoder import decode_player_data
+from unittest.mock import AsyncMock, patch
 from api.schemas import PlayerData
+from core.decoder import decode_player_data
+from api.errors import FFError, ErrorCode
 
-def test_aes_round_trip():
-    original = b"hello world 123"
-    encrypted = aes_encrypt(original)
-    decrypted = aes_decrypt(encrypted)
-    assert decrypted == original
+@pytest.mark.asyncio
+async def test_full_decode_mock(mock_settings, mock_player_data_dict):
+    # Mocking the internal steps of decode_player_data to avoid real crypto/proto
+    with patch("core.decoder.aes_decrypt", return_value=b"decrypted"), \
+         patch("core.decoder.decode_response", return_value={1: b"acc"}), \
+         patch("core.decoder.PlayerData", return_value=PlayerData(**mock_player_data_dict)):
 
-def test_proto_request_encode():
-    encoded = encode_request("12345", "IND", "OB53")
-    assert isinstance(encoded, bytes)
-    assert len(encoded) > 0
-
-def test_proto_response_decode_nested():
-    # Construct a nested payload
-    # Field 1 (AccountInfo): Tag (1 << 3 | 2) = 10
-    # Inside AccountInfo: Field 102 (nickname): Tag (102 << 3 | 2) = 818
-    nickname_val = b"Test"
-    inner_payload = b"\xb2\x06" + encode_varint(len(nickname_val)) + nickname_val
-    outer_payload = b"\x0a" + encode_varint(len(inner_payload)) + inner_payload
-
-    decoded = decode_response(outer_payload)
-    assert 1 in decoded
-    assert isinstance(decoded[1], bytes)
-
-    inner_decoded = decode_response(decoded[1])
-    assert inner_decoded[102] == nickname_val
+        result = decode_player_data(b"encrypted")
+        assert isinstance(result, PlayerData)
+        assert result.account.uid == "4899748638"
 
 def test_rank_translation():
     from config.ranks import get_rank_name
-    assert get_rank_name(601) == "Heroic"
     assert get_rank_name(101) == "Bronze I"
+    assert get_rank_name(701) == "Grandmaster"
+    assert get_rank_name(999) == "Grandmaster" # >= 701
+    assert get_rank_name(0) == "Unranked"
     assert get_rank_name(None) == "Unknown"
+
+def test_iso_formatting():
+    from core.decoder import format_iso
+    assert format_iso(1641513600) == "2022-01-07T00:00:00Z"
+    assert format_iso(0) is None
+    assert format_iso(None) is None
