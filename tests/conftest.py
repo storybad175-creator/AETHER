@@ -12,6 +12,9 @@ def mock_settings():
         mocked.GARENA_GUEST_UID = "test_uid"
         mocked.GARENA_GUEST_TOKEN = "test_token"
         mocked.OB_VERSION = "OB53"
+        mocked.CACHE_TTL_SECONDS = 300
+        mocked.CACHE_MAX_ENTRIES = 5
+        mocked.RATE_LIMIT_RPM = 30
         yield mocked
 
 @pytest.fixture
@@ -29,11 +32,31 @@ def mock_jwt():
 @pytest.fixture
 def mock_player_data_dict():
     return {
-        "uid": 4899748638,
-        "nickname": "Ƭɴɪᴛᴀᴄʜɪ",
-        "level": 60,
-        "br_rank_code": 104,
-        "br_points": 2541,
-        "guild_id": 3037982359,
-        "guild_name": "Ƭ͢ɴ_நா#கதா"
+        "account": {
+            "uid": "4899748638",
+            "nickname": "Ƭɴɪᴛᴀᴄʜɪ",
+            "level": 60,
+            "region": "IND",
+            "account_type": "Normal"
+        },
+        "rank": {
+            "battle_royale": {"rank_name": "Platinum IV", "rank_code": 104, "points": 2541, "visible": True},
+            "clash_squad": {"rank_name": "Gold III", "rank_code": 203, "points": 261, "visible": True}
+        },
+        "stats": {
+            "battle_royale": {
+                "solo": {"matches": 0, "wins": 0, "win_rate": "0.00%", "kills": 0, "deaths": 0, "kd_ratio": 0.0, "headshots": 0, "headshot_rate": "0.00%", "avg_damage_per_match": 0.0, "booyahs": 0},
+                "duo": {"matches": 0, "wins": 0, "win_rate": "0.00%", "kills": 0, "deaths": 0, "kd_ratio": 0.0, "headshots": 0, "headshot_rate": "0.00%", "avg_damage_per_match": 0.0, "booyahs": 0},
+                "squad": {"matches": 0, "wins": 0, "win_rate": "0.00%", "kills": 0, "deaths": 0, "kd_ratio": 0.0, "headshots": 0, "headshot_rate": "0.00%", "avg_damage_per_match": 0.0, "booyahs": 0}
+            },
+            "clash_squad": {
+                "ranked": {"matches": 0, "wins": 0, "win_rate": "0.00%", "kills": 0, "kd_ratio": 0.0}
+            }
+        },
+        "social": {"guild": None},
+        "pet": None,
+        "cosmetics": {"avatar_id": 0, "banner_id": 0, "equipped_outfit_ids": [], "equipped_weapon_skin_ids": []},
+        "pass": {"booyah_pass_level": 0, "fire_pass_status": "Basic", "fire_pass_badge_count": 0},
+        "credit": {"score": 100, "reward_claimed": False},
+        "ban": {"is_banned": False}
     }
