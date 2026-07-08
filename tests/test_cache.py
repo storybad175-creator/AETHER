@@ -13,7 +13,7 @@ async def test_cache_set_get():
 @pytest.mark.asyncio
 async def test_cache_expiry():
     cache = TTLCache()
-    with patch("config.settings.settings.CACHE_TTL_SECONDS", 0):
+    with patch("config.settings.settings.cache_ttl_seconds", 0):
         cache.set("123", "IND", {"name": "Test"})
         # Should be expired immediately
         assert cache.get("123", "IND") is None
@@ -23,7 +23,7 @@ from unittest.mock import patch
 @pytest.mark.asyncio
 async def test_cache_eviction():
     cache = TTLCache()
-    with patch("config.settings.settings.CACHE_MAX_ENTRIES", 2):
+    with patch("config.settings.settings.cache_max_entries", 2):
         cache.set("1", "IND", "data1")
         cache.set("2", "IND", "data2")
         cache.set("3", "IND", "data3") # Should trigger eviction

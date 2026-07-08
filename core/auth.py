@@ -31,6 +31,7 @@ class JWTManager:
     async def refresh(self):
         """
         Performs the MajorLogin request to obtain a new JWT.
+        Sanitizes error messages to prevent credential leaks.
         """
         from core.transport import transport # Local import to avoid circular dependency
 
@@ -38,8 +39,8 @@ class JWTManager:
 
         url = "https://loginbp.ggblueshark.com/MajorLogin"
         payload = {
-            "uid": settings.GARENA_GUEST_UID,
-            "token": settings.GARENA_GUEST_TOKEN,
+            "uid": settings.garena_guest_uid,
+            "token": settings.garena_guest_token,
             "region": "SG" # MajorLogin usually uses a stable region
         }
 
@@ -50,7 +51,7 @@ class JWTManager:
                     logger.error(f"MajorLogin failed with status {resp.status}")
                     raise FFError(
                         ErrorCode.AUTH_FAILED,
-                        "Failed to authenticate with Garena MajorLogin endpoint."
+                        "Failed to authenticate with Garena MajorLogin endpoint. Check guest credentials."
                     )
 
                 data = await resp.json()
@@ -60,13 +61,13 @@ class JWTManager:
                 expires_in = data.get("expires_in", 86400)
                 self._expires_at = time.time() + float(expires_in)
 
-                logger.info(f"JWT refreshed successfully. Expires at: {time.ctime(self._expires_at)}")
+                logger.info("JWT refreshed successfully.")
 
         except Exception as e:
             if isinstance(e, FFError):
                 raise
-            logger.exception("Unexpected error during JWT refresh")
-            raise FFError(ErrorCode.AUTH_FAILED, f"JWT refresh failed: {str(e)}")
+            logger.error("Unexpected error during JWT refresh (details suppressed for safety)")
+            raise FFError(ErrorCode.AUTH_FAILED, "JWT refresh failed due to a transport or parsing error.")
 
     def force_refresh(self):
         """Invalidates current token to trigger refresh on next get_token call."""

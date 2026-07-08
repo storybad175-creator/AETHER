@@ -11,17 +11,22 @@ from core.transport import transport
 logging.basicConfig(level=logging.ERROR)
 
 async def run_batch(file_path: str, region: str):
-    """Processes a file containing UIDs and prints results as JSONL."""
+    """Processes a file containing UIDs and prints results as JSONL in parallel."""
     try:
         with open(file_path, 'r') as f:
-            uids = [line.strip() for line in f if line.strip()]
+            uids = list(dict.fromkeys([line.strip() for line in f if line.strip()]))
 
-        for uid in uids:
-            try:
-                result = await fetch_player(uid, region)
-                print(result.model_dump_json())
-            except Exception as e:
-                print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+        semaphore = asyncio.Semaphore(10)
+
+        async def fetch_with_sem(uid):
+            async with semaphore:
+                try:
+                    result = await fetch_player(uid, region)
+                    print(result.model_dump_json())
+                except Exception as e:
+                    print(json.dumps({"uid": uid, "error": str(e)}), file=sys.stderr)
+
+        await asyncio.gather(*(fetch_with_sem(uid) for uid in uids))
     finally:
         await transport.close()
 
@@ -56,9 +61,18 @@ async def main():
         try:
             result = await fetch_player(args.uid, args.region)
             indent = 2 if args.format == "pretty" else None
-            print(result.model_dump_json(indent=indent))
+            output = result.model_dump_json(indent=indent)
+
+            # Simple ANSI color for CLI if stdout is a tty
+            if sys.stdout.isatty():
+                # Green for metadata, Cyan for data, Red for error
+                output = output.replace('"metadata"', '\033[92m"metadata"\033[0m')
+                output = output.replace('"data"', '\033[96m"data"\033[0m')
+                output = output.replace('"error"', '\033[91m"error"\033[0m')
+
+            print(output)
         except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
+            print(f"\033[91mError: {e}\033[0m", file=sys.stderr)
             sys.exit(1)
         finally:
             await transport.close()
