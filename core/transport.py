@@ -42,7 +42,7 @@ class AsyncTransport:
             try:
                 headers = {
                     "Content-Type": "application/x-protobuf",
-                    "X-Garena-OB": settings.OB_VERSION
+                    "X-Garena-OB": settings.ob_version
                 }
 
                 try:
@@ -64,7 +64,10 @@ class AsyncTransport:
                         raise FFError(ErrorCode.AUTH_FAILED, "Authentication failed after refresh.")
 
                     if resp.status == 404:
-                        raise FFError(ErrorCode.PLAYER_NOT_FOUND, "Player UID not found in this region.")
+                        raise FFError(
+                            ErrorCode.PLAYER_NOT_FOUND,
+                            "Player UID not found in this region. The player might exist in other active regions like SG, IND, BR, or ID."
+                        )
 
                     if resp.status == 429:
                         retry_after = int(resp.headers.get("Retry-After", 10))

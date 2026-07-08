@@ -41,10 +41,10 @@ class TTLCache:
         key = self._get_key(uid, region)
 
         # Eviction policy
-        if len(self._store) >= settings.CACHE_MAX_ENTRIES:
+        if len(self._store) >= settings.cache_max_entries:
             self._evict()
 
-        expires_at = time.time() + settings.CACHE_TTL_SECONDS
+        expires_at = time.time() + settings.cache_ttl_seconds
         self._store[key] = (data, expires_at)
 
     def _evict(self):

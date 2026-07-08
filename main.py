@@ -9,7 +9,7 @@ from config.settings import settings
 
 # Setup logging
 logging.basicConfig(
-    level=getattr(logging, settings.LOG_LEVEL),
+    level=getattr(logging, settings.log_level),
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Handles startup and shutdown events."""
-    logger.info(f"Starting Free Fire API (Version {settings.OB_VERSION})...")
+    logger.info(f"Starting Free Fire API (Version {settings.ob_version})...")
     # Session is lazily initialized in transport.session, but we could pre-warm it here
     yield
     logger.info("Shutting down Free Fire API...")
@@ -40,9 +40,25 @@ app.include_router(router)
 
 if __name__ == "__main__":
     import sys
-    port = settings.SERVER_PORT
+    import socket
+
+    port = settings.server_port
     if len(sys.argv) > 1 and sys.argv[1] == "--port":
         port = int(sys.argv[2])
 
-    logger.info(f"API Banner: OB53 UNLIMITED - Active Regions: 14")
+    # Port conflict retry logic
+    max_retries = 5
+    for attempt in range(max_retries):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("0.0.0.0", port))
+            break
+        except OSError:
+            logger.warning(f"Port {port} is in use. Retrying on {port + 1}...")
+            port += 1
+    else:
+        logger.error(f"Could not find an available port after {max_retries} attempts.")
+        sys.exit(1)
+
+    logger.info(f"API Banner: {settings.ob_version} UNLIMITED - Active Regions: 14")
     uvicorn.run(app, host="0.0.0.0", port=port)

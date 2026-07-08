@@ -7,24 +7,29 @@ class Settings(BaseSettings):
     Loaded from environment variables or .env file.
     """
     # Garena guest credentials
-    GARENA_GUEST_UID: str = Field(default="your_guest_uid_here")
-    GARENA_GUEST_TOKEN: str = Field(default="your_guest_token_here")
+    garena_guest_uid: str = Field(default="your_guest_uid_here", alias="GARENA_GUEST_UID")
+    garena_guest_token: str = Field(default="your_guest_token_here", alias="GARENA_GUEST_TOKEN")
 
     # AES crypto constants (Hex strings)
-    AES_KEY: str = Field(default="your_32_byte_hex_key_here")
-    AES_IV: str = Field(default="your_16_byte_hex_iv_here")
+    # These constants are typically extracted from the Free Fire APK binary
+    # (specifically libil2cpp.so or via Frida instrumentation of the
+    # C# network dispatcher). They must be valid hex strings.
+    # AES_KEY: 32-byte hex (64 chars)
+    # AES_IV: 16-byte hex (32 chars)
+    aes_key: str = Field(default="your_32_byte_hex_key_here", alias="AES_KEY")
+    aes_iv: str = Field(default="your_16_byte_hex_iv_here", alias="AES_IV")
 
     # Cache settings
-    CACHE_TTL_SECONDS: int = Field(default=300)
-    CACHE_MAX_ENTRIES: int = Field(default=500)
+    cache_ttl_seconds: int = Field(default=300, alias="CACHE_TTL_SECONDS")
+    cache_max_entries: int = Field(default=500, alias="CACHE_MAX_ENTRIES")
 
     # API settings
-    OB_VERSION: str = Field(default="OB53")
-    SERVER_PORT: int = Field(default=8080)
-    LOG_LEVEL: str = Field(default="INFO")
+    ob_version: str = Field(default="OB53", alias="OB_VERSION")
+    server_port: int = Field(default=8080, alias="SERVER_PORT")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     # Rate limiting
-    RATE_LIMIT_RPM: int = Field(default=30)
+    rate_limit_rpm: int = Field(default=30, alias="RATE_LIMIT_RPM")
 
     model_config = SettingsConfigDict(
         env_file=".env",

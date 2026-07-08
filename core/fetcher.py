@@ -39,13 +39,15 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
                 request_region=region,
                 fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                 response_time_ms=duration,
-                api_version=settings.OB_VERSION,
+                api_version=settings.ob_version,
                 cache_hit=True
             ),
             data=cached_data
         )
 
     # 3. Lock per UID/Region to prevent stampede
+    # This ensures that concurrent requests for the same player will only
+    # result in one network call while the others wait and then use the cache.
     lock = await cache.get_lock(uid, region)
     async with lock:
         # Check again in case another coroutine filled it while we waited
@@ -58,7 +60,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
                     request_region=region,
                     fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                     response_time_ms=duration,
-                    api_version=settings.OB_VERSION,
+                    api_version=settings.ob_version,
                     cache_hit=True
                 ),
                 data=cached_data
@@ -69,7 +71,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
             url = f"{get_region_url(region)}/api/v1/account"
 
             # 5. Encode & Encrypt
-            proto_bytes = encode_request(uid, region, settings.OB_VERSION)
+            proto_bytes = encode_request(uid, region, settings.ob_version)
             encrypted_request = aes_encrypt(proto_bytes)
 
             # 6. Network Transport
@@ -88,7 +90,7 @@ async def fetch_player(uid: str, region: str) -> PlayerResponse:
                     request_region=region,
                     fetched_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                     response_time_ms=duration,
-                    api_version=settings.OB_VERSION,
+                    api_version=settings.ob_version,
                     cache_hit=False
                 ),
                 data=player_data

@@ -6,5 +6,6 @@ class PlayerResponse:
         pass
 
     def ParseFromString(self, data):
-        # Decoding is primarily handled by Strategy B in decoder.py
-        pass
+        # Trigger an error to force fallback to Strategy B in tests
+        # as Strategy A is just a stub here.
+        raise NotImplementedError("Stub player_pb2 does not implement ParseFromString")

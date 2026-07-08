@@ -13,6 +13,21 @@ except (ImportError, AttributeError):
     HAS_COMPILED = False
     logger.info("Protoc compiled modules not found. Using raw Strategy B parser.")
 
+def message_to_dict(message: Any) -> Dict[int, Any]:
+    """
+    Unified helper to convert a Protobuf message (compiled or raw dict)
+    into a standardized integer-keyed dictionary.
+    """
+    if isinstance(message, dict):
+        return message
+
+    result = {}
+    # If it's a compiled Protobuf object, iterate through set fields
+    if hasattr(message, "ListFields"):
+        for descriptor, value in message.ListFields():
+            result[descriptor.number] = value
+    return result
+
 # --- Strategy B: Raw Protobuf Parser ---
 
 def encode_varint(value: int) -> bytes:
@@ -111,5 +126,16 @@ def encode_request(uid: str, region: str, version: str) -> bytes:
     return encode_request_raw(uid, region, version)
 
 def decode_response(data: bytes) -> Dict[int, Any]:
-    """Entry point for decoding player responses."""
+    """
+    Hierarchical entry point for decoding player responses.
+    Attempts Strategy A (compiled) if available, falling back to Strategy B.
+    """
+    if HAS_COMPILED:
+        try:
+            resp = player_pb2.PlayerResponse()
+            resp.ParseFromString(data)
+            return message_to_dict(resp)
+        except Exception as e:
+            logger.warning(f"Strategy A decoding failed: {e}. Falling back to Strategy B.")
+
     return decode_response_raw(data)

@@ -7,6 +7,41 @@ from api.schemas import PlayerData
 from config.ranks import get_rank_name
 from api.errors import FFError, ErrorCode
 
+def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
+    """Safely extracts a value from a protobuf field dictionary."""
+    return data.get(field_id, default)
+
+def decode_nested(data: Any) -> Dict[int, Any]:
+    """Decodes nested bytes into a protobuf field dictionary."""
+    if isinstance(data, bytes):
+        return decode_response(data)
+    return {}
+
+def to_str(data: Any) -> Optional[str]:
+    """Converts bytes or other types to a sanitized string."""
+    if isinstance(data, bytes):
+        try:
+            return data.decode('utf-8')
+        except:
+            return None
+    return str(data) if data is not None else None
+
+def decode_varint_list(data: Any) -> list[int]:
+    """Decodes a list of integers from repeated fields or packed bytes."""
+    if isinstance(data, list):
+        return [int.from_bytes(x, 'little') if isinstance(x, bytes) else x for x in data]
+    if isinstance(data, bytes):
+        # Very simplified: treat as a single int if length <= 8
+        if len(data) <= 8:
+            return [int.from_bytes(data, 'little')]
+    return []
+
+def format_iso(epoch: Optional[int]) -> Optional[str]:
+    """Formats an epoch integer into an ISO-8601 UTC string."""
+    if epoch is None:
+        return None
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
+
 def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     Decrypts, decodes, and maps raw Garena response bytes to a PlayerData model.
@@ -14,27 +49,18 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
     """
     try:
         # Step 1: AES Decrypt
-        decrypted_bytes = aes_decrypt(raw_encrypted)
+        try:
+            decrypted_bytes = aes_decrypt(raw_encrypted)
+        except Exception:
+            raise FFError(
+                ErrorCode.DECODE_ERROR,
+                "Failed to decrypt Garena response. This may indicate an AES key rotation.",
+                extra={"possible_key_rotation": True}
+            )
 
         # Step 2: Protobuf Decode (Top level)
         # 1: account, 2: rank, 3: stats, 4: social, 5: pet, 6: cosmetics, 7: pass, 8: credit, 9: ban
         raw_msg = decode_response(decrypted_bytes)
-
-        def safe_get(data: Dict[int, Any], field_id: int, default: Any = None) -> Any:
-            return data.get(field_id, default)
-
-        def decode_nested(data: Any) -> Dict[int, Any]:
-            if isinstance(data, bytes):
-                return decode_response(data)
-            return {}
-
-        def to_str(data: Any) -> Optional[str]:
-            if isinstance(data, bytes):
-                try:
-                    return data.decode('utf-8')
-                except:
-                    return None
-            return str(data) if data is not None else None
 
         # --- Sub-message Decoders ---
 
@@ -54,7 +80,9 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "total_likes": safe_get(acc_raw, 111),
             "ob_version": to_str(safe_get(acc_raw, 112)),
             "created_at_epoch": safe_get(acc_raw, 113),
+            "created_at": format_iso(safe_get(acc_raw, 113)),
             "last_login_epoch": safe_get(acc_raw, 114),
+            "last_login": format_iso(safe_get(acc_raw, 114)),
             "account_type": "Normal" if safe_get(acc_raw, 115) == 0 else "Special"
         }
 
@@ -168,8 +196,8 @@ def decode_player_data(raw_encrypted: bytes) -> PlayerData:
             "banner_id": safe_get(cosm_raw, 702),
             "pin_id": safe_get(cosm_raw, 703),
             "character_id": safe_get(cosm_raw, 704),
-            "equipped_outfit_ids": to_int_list(safe_get(cosm_raw, 705, [])),
-            "equipped_weapon_skin_ids": to_int_list(safe_get(cosm_raw, 706, []))
+            "equipped_outfit_ids": decode_varint_list(safe_get(cosm_raw, 705, [])),
+            "equipped_weapon_skin_ids": decode_varint_list(safe_get(cosm_raw, 706, []))
         }
 
         # 7: Pass
